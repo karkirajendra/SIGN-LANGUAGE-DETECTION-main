@@ -1,59 +1,125 @@
-import os as _os, sys as _sys
-_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # project root, so `src` imports work
+"""Record landmark sequences from the webcam for each sign.
+
+Run from the project root:  python -m scripts.collect_data
+Press Q at any time to stop. Only complete sequences are saved.
+"""
+import logging
+import time
+
 import cv2
 import numpy as np
 
-from src.config import signs, no_sequences, sequence_length
-from src.mediapipe_utils import create_holistic, mediapipe_detection, draw_styled_landmarks, extractk
+from src.config import signs, no_sequences, sequence_length, COUNTDOWN_SECONDS
+from src.mediapipe_utils import (create_tracker, mediapipe_detection, draw_styled_landmarks,
+                                 extractk, mirror_frame)
 from src.storage import clear_label, save_sequence, using_database
+from src.visualization import draw_panel, draw_text, draw_progress, draw_hint_bar, draw_status
 
-FONT = cv2.FONT_HERSHEY_SIMPLEX
+WINDOW = "Sign Data Collection"
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger("collect")
+
+
+def draw_chrome(image, action, sign_idx, seq, progress, hands_ok, big_text=None):
+    h, w = image.shape[:2]
+    draw_panel(image, 0, 0, w, 44)
+    draw_text(image, f"Sign: {action}  ({sign_idx + 1}/{len(signs)})   Video {seq + 1}/{no_sequences}",
+              (12, 30), 0.7, (255, 255, 255), 2)
+    draw_progress(image, 0, 44, w, 6, progress)
+    draw_status(image, "Hands detected" if hands_ok else "No hands", hands_ok)
+    if big_text:
+        cv2.putText(image, big_text, (w // 2 - 40, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 3,
+                    (80, 220, 120), 6, cv2.LINE_AA)
+    draw_hint_bar(image, "Q: stop collecting")
+
+
+def _db_call(description, fn):
+    """Run a database write; retry once after a short pause, then exit with a readable message."""
+    try:
+        return fn()
+    except Exception as first:
+        log.warning("%s failed (%s). Retrying in 2 seconds...", description, first)
+        time.sleep(2)
+        try:
+            return fn()
+        except Exception as second:
+            raise SystemExit(
+                f"{description} failed twice: {second}\n"
+                "Sequences already saved are kept. Fix the database connection and run again; "
+                "the sign being recorded will be re-collected from the start."
+            )
 
 
 def main():
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         raise SystemExit("Cannot open webcam (device 0).")
+    try:
+        _collect(cap)
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
 
-    stop = False  # set by 'q' so the break reaches every loop
-    with create_holistic() as holistic:
-        for action in signs:
+
+def _collect(cap):
+    total = len(signs) * no_sequences
+    saved = 0
+    stop = False
+    with create_tracker() as tracker:
+        for sign_idx, action in enumerate(signs):
             if stop:
                 break
             if using_database():
-                clear_label(action)  # replace this sign's old samples
-            for sequence in range(no_sequences):
+                _db_call(f"Clearing old '{action}' samples", lambda: clear_label(str(action)))
+            for seq in range(no_sequences):
+                done_frac = (sign_idx * no_sequences + seq) / total
+
+                # Countdown before each sequence (frames are shown but not recorded)
+                end = time.monotonic() + COUNTDOWN_SECONDS
+                while time.monotonic() < end:
+                    ret, frame = cap.read()
+                    if not ret:
+                        raise RuntimeError("Webcam read failed.")
+                    frame = mirror_frame(frame)
+                    image = frame.copy()
+                    remaining = int(np.ceil(end - time.monotonic()))
+                    draw_chrome(image, action, sign_idx, seq, done_frac, False, big_text=str(remaining))
+                    cv2.imshow(WINDOW, image)
+                    if cv2.waitKey(10) & 0xFF == ord('q'):
+                        stop = True
+                        break
                 if stop:
                     break
+
                 frames = []
                 for frame_num in range(sequence_length):
                     ret, frame = cap.read()
                     if not ret:
                         raise RuntimeError("Webcam read failed.")
-                    image, results = mediapipe_detection(frame, holistic)
+                    frame = mirror_frame(frame)
+                    image, results = mediapipe_detection(frame, tracker)
                     draw_styled_landmarks(image, results)
                     frames.append(extractk(results))
-
-                    cv2.putText(image, f'Collecting frames for {action} Video Number {sequence}', (15, 12),
-                                FONT, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
-                    if frame_num == 0:
-                        cv2.putText(image, 'STARTING COLLECTION', (120, 200), FONT, 1, (0, 255, 0), 4, cv2.LINE_AA)
-                        cv2.imshow('OpenCV Feed', image)
-                        cv2.waitKey(100)
-                    else:
-                        cv2.imshow('OpenCV Feed', image)
-
+                    hands_ok = results.left_hand is not None or results.right_hand is not None
+                    in_seq = (frame_num + 1) / sequence_length
+                    progress = (sign_idx * no_sequences + seq + in_seq) / total
+                    draw_chrome(image, action, sign_idx, seq, progress, hands_ok)
+                    cv2.imshow(WINDOW, image)
                     if cv2.waitKey(10) & 0xFF == ord('q'):
                         stop = True
                         break
 
-                # Save only complete sequences; a sequence interrupted by 'q' is discarded.
+                # A sequence interrupted by Q is discarded.
                 if len(frames) == sequence_length:
-                    save_sequence(action, sequence, np.stack(frames))
+                    data = np.stack(frames)
+                    _db_call(f"Saving '{action}' video {seq + 1}",
+                             lambda: save_sequence(str(action), seq, data))
+                    saved += 1
+                if stop:
+                    break
 
-    cap.release()
-    cv2.destroyAllWindows()
-    print("Stopped by user." if stop else "Data collection finished.")
+    status = "Stopped by user" if stop else "Finished"
+    log.info("%s: saved %d of %d sequences.", status, saved, total)
 
 
 if __name__ == "__main__":

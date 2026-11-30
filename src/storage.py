@@ -12,7 +12,7 @@ import os
 
 import numpy as np
 from sqlalchemy import (Column, DateTime, Float, Integer, LargeBinary, MetaData, String,
-                        Table, create_engine, delete, func, insert, select)
+                        Table, UniqueConstraint, create_engine, delete, func, insert, select)
 from sqlalchemy.dialects.mysql import LONGBLOB
 
 from src.config import DATABASE_URL, DATA_PATH, NUM_FEATURES
@@ -31,6 +31,8 @@ sign_samples = Table(
     Column("features", Integer, nullable=False),
     Column("data", BLOB, nullable=False),  # float32, shape (frames, features), C order
     Column("created_at", DateTime, server_default=func.now()),
+    # One row per sign and video number; re-collecting a sign clears its rows first.
+    UniqueConstraint("label", "sequence_no", name="uq_sign_sequence"),
 )
 
 model_runs = Table(
@@ -112,8 +114,10 @@ def fetch_sequences(signs, no_sequences, sequence_length):
         for action in signs:
             seqs = []
             for sequence in range(no_sequences):
-                frames = [np.load(os.path.join(DATA_PATH, str(action), str(sequence), f"{i}.npy"))
-                          for i in range(sequence_length)]
+                seq_dir = os.path.join(DATA_PATH, str(action), str(sequence))
+                if not os.path.isdir(seq_dir):
+                    break  # missing sequences are reported by load_sequences
+                frames = [np.load(os.path.join(seq_dir, f"{i}.npy")) for i in range(sequence_length)]
                 seqs.append(np.stack(frames))
             result[str(action)] = seqs
     return result

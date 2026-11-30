@@ -48,3 +48,8 @@ ENV/
 env.bak/
 venv.bak/
 data/MP_Data
+# Models, trained files and collected data
+models/
+*.keras
+sign1.keras
+MP_Data/

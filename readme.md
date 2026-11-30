@@ -1,139 +1,118 @@
-# 🖐️ Sign Language Detection using MediaPipe & LSTM
+# Sign Language Detection using MediaPipe & LSTM
 
-A real-time sign language detection project that uses a webcam to track hand and body movements with MediaPipe Holistic, and an LSTM model to recognize sign language gestures from motion sequences.
-The system supports data collection, training, evaluation, and real-time prediction using a webcam.
-
-## Features
-
-- Real-time sign language detection using a webcam
-- MediaPipe Holistic for:
-  - Pose landmarks
-  - Hand landmarks
-  - Face landmarks
-- LSTM-based deep learning model for sequence classification
-- Modular, clean, and extensible project structure
-- Easy to add new signs and retrain the model
-- TensorBoard logging support
+Real-time sign language recognition from a webcam. MediaPipe Tasks tracks body and hand landmarks, and an LSTM classifies 30-frame sequences of those landmarks.
+The project covers data collection, training, cross-validation, evaluation and live prediction.
 
 ## Requirements
 
-## Software
-
-- Python 3.7 or higher
-
-```bash 
-pip install numpy opencv-python mediapipe tensorflow scikit-learn
-```
-
-## Or use the recommended requirements.txt:
+- Python 3.12 (tested)
+- A webcam
 
 ```bash
+python -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-## 📁 Project Structure
+The pins in `requirements.txt` are the verified combination. Newer MediaPipe releases removed the `mp.solutions` API, and newer TensorFlow and NumPy versions conflict with the pinned MediaPipe.
 
-- **signdetection/**
-  - **src/**
-    - `config.py` – Central configuration  
-    - `mediapipe_utils.py` – MediaPipe detection helpers  
-    - `data_utils.py` – Data loading and preprocessing  
-    - `model_utils.py` – LSTM model   
-    - `visualization.py` – Drawing and visualization  
+The MediaPipe model files (about 17 MB) download automatically into `models/` on first run.
 
-  - **scripts/** 
-    - `collect_data.py` – Dataset collection  
-    - `train_model.py` – Model training  
-    - `evaluate_model.py` – Model evaluation  
-    - `realtime_detection.py` – Real-time sign detection  
+## Project structure
 
-  - **MP_Data/** – Collected dataset (auto-created)
-  - `README.md`
-  - `.gitignore`
-  - `requirements.txt`
-
-
-## ⚙️ Configuration
-
-## Signs to detect
-- signs = np.array(["please", "yes"]) - `Change the Signs Data folders name as you collect`
-
-## Data collection
-- `no_sequences = 30` - Videos per sign
-- `sequence_length = 30` - Frames per video
-
-## Training
-- EPOCHS = 800
-- TEST_SIZE = 0.15
-- MODEL_NAME = "sign1.h5" - `Edit The Model Name`
-
-## Detection
-- threshold = 0.8 - `Prediction confidence threshold`
-
-
-## 🚀 Quick Start
-
-- Step 1: Collect Training Data
-
-- Collect gesture data using your webcam:
-
-```bash 
-python scripts/collect_data.py
+```
+src/
+  config.py            settings (signs, paths, thresholds, database URL)
+  mediapipe_utils.py   landmark tracking (MediaPipe Tasks) and feature extraction
+  storage.py           saves and loads sequences (PostgreSQL/MySQL or .npy files)
+  data_utils.py        loading, train/test split, augmentation
+  model_utils.py       LSTM model
+  visualization.py     on-screen panels, bars and hints
+scripts/
+  collect_data.py      record sequences from the webcam
+  train_model.py       train and save the model
+  evaluate_model.py    test-split accuracy, per-sign report and confusion matrix
+  cross_validate.py    k-fold cross-validation
+  realtime_detection.py  live prediction
+tests/test_core.py     unit tests (no webcam needed)
 ```
 
-- Opens webcam
-- Collects gesture sequences for each sign
-- **Each sign:** - 
-      - 30 sequences
-	  - 30 frames per sequence
-	  - Saves landmark data as .npy files inside MP_Data/
+## Configuration
 
+All settings live in `src/config.py`. The most useful ones:
 
-## Step 2: Train the Model
+| Setting | Default | Meaning |
+|---|---|---|
+| `signs` | `["please", "yes"]` | The signs to detect. Replace with your own. |
+| `no_sequences` / `sequence_length` | `30` / `30` | Sequences per sign / frames per sequence |
+| `COUNTDOWN_SECONDS` | `3` | Pause before each recorded sequence |
+| `USE_FACE_LANDMARKS` | off | Add face landmarks to the features (env `USE_FACE_LANDMARKS=1`) |
+| `threshold` | `0.8` | Minimum smoothed confidence to accept a sign |
+| `SMOOTHING_WINDOW` | `5` | Number of recent predictions averaged |
+| `EPOCHS` / `EARLY_STOPPING_PATIENCE` | `800` / `40` | Training length; early stopping usually ends sooner |
+| `AUGMENT_COPIES` | `2` | Augmented copies of each training sequence (0 to disable) |
 
-- Train the LSTM model on collected data:
+### Storing data in a database (optional)
 
-```bash 
-python scripts/train_model.py
+By default, sequences are saved as `.npy` files under `MP_Data/`. To use PostgreSQL or MySQL instead, set `DATABASE_URL`:
+
+```bash
+export DATABASE_URL="postgresql+psycopg2://user:password@localhost:5432/signs"
+# or: export DATABASE_URL="mysql+pymysql://user:password@localhost:3306/signs"
 ```
-- Loads data from MP_Data/
-- Splits data into training and testing sets (85% / 15%)
-- Builds and compiles the LSTM model
-- Trains for configured epochs
-- Saves model as sign1.h5
-- Creates TensorBoard logs in detection/Logs/
 
+Create the empty database first. The tables (`sign_samples`, `model_runs`) are created automatically.
+Re-collecting a sign replaces its earlier samples. Don't commit credentials; keep them in the environment or a `.env` file.
 
-## Step 3: Evaluate the Model (Optional)
+## Usage
 
-- Evaluate model performance:
+Run every command from the project root.
 
-``` bash 
-python scripts/evaluate_model.py
+**1. Collect data.** Perform each sign when prompted. Use good lighting, and vary your angle and distance.
+
+```bash
+python -m scripts.collect_data
 ```
-- **Outputs:** - 
-    - Accuracy Score
-    - Prediction vs actual comparison
 
+Each sign records 30 sequences of 30 frames. A countdown runs before each sequence. Press **Q** to stop; an interrupted sequence is discarded.
 
-## Step 4: Real-Time Detection
+**2. Train.**
 
-- Run live sign language detection:
-
-```bash 
-python scripts/realtime_detection.py
+```bash
+python -m scripts.train_model
 ```
-- Opens webcam feed
-- Detects landmarks in real time
-- Predicts sign every 30 frames
-- **Displays:** - 
-    - Probability bars
-    - Detected sentence
-    - Press q to quit
 
-## 📊 Performance Tips
-- Use diverse lighting conditions
-- Capture multiple angles
-- Minimum 30 sequences per sign
-- Monitor training using TensorBoard
-- Adjust confidence threshold for better predictions
+Training uses early stopping and keeps the best model in `sign1.keras`. TensorBoard logs go to `Logs/` (`tensorboard --logdir Logs`).
+
+**3. Evaluate** on the held-out test split. It prints accuracy, precision and recall per sign, and a confusion matrix.
+
+```bash
+python -m scripts.evaluate_model
+```
+
+**4. Cross-validate** (optional, more reliable with little data). Runs stratified k-fold and reports mean and standard deviation.
+
+```bash
+python -m scripts.cross_validate
+```
+
+**5. Live detection.** Press **Q** to quit.
+
+```bash
+python -m scripts.realtime_detection
+```
+
+The screen shows the recognized sentence, confidence bars, whether hands are detected, and the frame rate.
+
+## Tests
+
+```bash
+python -m pytest -q tests
+```
+
+## Tips
+
+- Collect at least 30 sequences per sign, from several sessions and lighting conditions.
+- Compare with and without `USE_FACE_LANDMARKS=1` using `cross_validate`, and keep whichever scores better.
+- If predictions flicker, raise `SMOOTHING_WINDOW` or `threshold`.
+- Check the per-sign report in `evaluate_model` to find signs that get confused with each other.
