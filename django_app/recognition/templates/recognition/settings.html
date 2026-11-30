@@ -1,0 +1,11 @@
+{% extends "recognition/base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="subtitle">The active configuration. Change it in <code>configs/default.yaml</code>, then restart the server.</p>
+<div class="card">
+  <table>
+    {% for label, value in rows %}<tr><th style="width:40%">{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

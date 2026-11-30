@@ -1,0 +1,15 @@
+# Template for one sign language. Copy it, rename it (for example configs/asl.yaml), and fill in the values.
+#
+#   cp configs/language_template.yaml configs/asl.yaml
+#   SIGNLANG_CONFIG=configs/asl.yaml signlang collect
+#   SIGNLANG_CONFIG=configs/asl.yaml signlang train
+#   SIGNLANG_CONFIG=configs/asl.yaml signlang live
+#
+# Every setting you don't list here comes from configs/default.yaml.
+
+# Separate data and model for this language, so it never overwrites another language.
+data_path: data/asl           # recorded videos for this language
+model_path: models/asl.keras  # trained model for this language
+
+# The signs for this language. Quote every name. Each needs about 30 videos.
+signs: ["hello", "thanks", "help", "sorry"]

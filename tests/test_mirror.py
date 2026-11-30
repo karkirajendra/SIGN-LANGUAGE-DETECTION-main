@@ -1,7 +1,8 @@
 """Mirror helper behaviour. Run from the project root:  python -m pytest -q tests"""
+
 import numpy as np
 
-from src import mediapipe_utils as mu
+from signlang import mediapipe_utils as mu
 
 
 def test_mirror_flips_horizontally_when_enabled(monkeypatch):

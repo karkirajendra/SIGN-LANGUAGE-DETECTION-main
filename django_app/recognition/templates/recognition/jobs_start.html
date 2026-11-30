@@ -1,0 +1,68 @@
+{% extends "recognition/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% if kind == "train" %}
+  <p class="subtitle">Trains on all stored videos and makes the new run the active model.</p>
+{% elif kind == "evaluate" %}
+  <p class="subtitle">Accuracy and per-sign results on the held-out test split of the active model.</p>
+{% else %}
+  <p class="subtitle">Stratified k-fold cross-validation. Takes a while on CPU; results are saved in runs/cv-*.</p>
+{% endif %}
+
+{% if error %}<div class="flash bad">{{ error }}</div>{% endif %}
+
+<div class="card">
+  {% if running %}
+    <p><span class="badge warn">Busy</span> Job #{{ running.pk }} ({{ running.kind }}) is running. Wait for it to finish.</p>
+    <a href="{% url 'job_detail' running.pk %}">Watch it</a>
+  {% elif is_staff %}
+    {% if readiness and not readiness.ready %}
+      <p class="muted">Each sign needs at least <strong>{{ readiness.needed }}</strong> videos before training. Record more on the Collect page: {{ readiness.short|join:", " }}.</p>
+    {% endif %}
+    <form method="post" action="{% url 'start_job' kind %}">{% csrf_token %}
+      <button class="btn" type="submit" {% if readiness and not readiness.ready %}disabled{% endif %}>Start</button>
+    </form>
+  {% else %}
+    <p class="muted">Only staff accounts can start jobs. Ask an administrator.</p>
+  {% endif %}
+</div>
+
+{% if kind == "train" and readiness %}
+<h2>Videos per sign</h2>
+<div class="card"><table>
+  <tr><th>Sign</th><th class="num">Videos</th><th class="num">Needed</th><th>Status</th></tr>
+  {% for row in readiness.rows %}
+  <tr><td><strong>{{ row.sign }}</strong></td><td class="num">{{ row.videos }}</td><td class="num">{{ readiness.needed }}</td><td>{% if row.short %}<span class="badge warn">Record {{ row.short }} more</span>{% else %}<span class="badge ok">Ready</span>{% endif %}</td></tr>
+  {% endfor %}
+</table></div>
+{% endif %}
+{% if kind == "train" and runs %}
+<h2>Latest run</h2>
+<div class="card"><table>
+  <tr><th>Run</th><th class="num">Test accuracy</th><th class="num">Epochs</th></tr>
+  <tr><td>{{ runs.0.run }}</td><td class="num">{{ runs.0.test_accuracy|floatformat:"1" }}%</td><td class="num">{{ runs.0.epochs_run }}</td></tr>
+</table></div>
+{% endif %}
+{% if kind == "cv" and cv_runs %}
+<h2>Latest result</h2>
+<div class="card"><table>
+  <tr><th>Run</th><th class="num">Mean accuracy</th><th class="num">Std</th><th class="num">Folds</th></tr>
+  <tr><td>{{ cv_runs.0.run }}</td><td class="num">{{ cv_runs.0.mean_accuracy|floatformat:"1" }}%</td><td class="num">{{ cv_runs.0.std_accuracy|floatformat:"3" }}</td><td class="num">{{ cv_runs.0.folds }}</td></tr>
+</table></div>
+{% endif %}
+
+<h2>Recent jobs</h2>
+<div class="card">
+  {% if jobs %}
+  <table><tr><th>#</th><th>Status</th><th>Started</th><th></th></tr>
+    {% for job in jobs %}
+    <tr><td>{{ job.pk }}</td>
+      <td><span class="badge {% if job.status == 'finished' %}ok{% elif job.status == 'failed' %}bad{% else %}warn{% endif %}">{{ job.get_status_display }}</span></td>
+      <td>{{ job.created_at|date:"Y-m-d H:i" }}</td>
+      <td><a href="{% url 'job_detail' job.pk %}">View log</a></td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">No jobs yet.</p>{% endif %}
+</div>
+{% endblock %}

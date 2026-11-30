@@ -1,0 +1,37 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Sign Language{% endblock %} · Sign Language</title>
+  <link rel="stylesheet" href="{% static 'recognition/app.css' %}">
+</head>
+<body>
+{% if user.is_authenticated %}
+<header class="topbar">
+  <div class="brand">🤟 Sign Language</div>
+  <nav>
+    {% url 'dashboard' as home %}{% url 'collect' as c %}{% url 'live' as l %}{% url 'train' as t %}{% url 'evaluate' as e %}{% url 'cross_validation' as cv %}{% url 'dataset' as d %}{% url 'settings' as s %}{% url 'golden_ratio' as g %}
+    <a href="{{ home }}" class="{% if request.path == home %}active{% endif %}">Dashboard</a>
+    <a href="{{ c }}" class="{% if request.path == c %}active{% endif %}">Collect</a>
+    <a href="{{ l }}" class="{% if request.path == l %}active{% endif %}">Live</a>
+    <a href="{{ t }}" class="{% if request.path == t %}active{% endif %}">Train</a>
+    <a href="{{ e }}" class="{% if request.path == e %}active{% endif %}">Evaluate</a>
+    <a href="{{ cv }}" class="{% if request.path == cv %}active{% endif %}">Cross-validation</a>
+    <a href="{{ d }}" class="{% if request.path == d %}active{% endif %}">Dataset</a>
+    <a href="{{ s }}" class="{% if request.path == s %}active{% endif %}">Settings</a>
+    <a href="{{ g }}" class="{% if request.path == g %}active{% endif %}">Golden ratio</a>
+  </nav>
+  <div class="muted">
+    {{ user.get_username }}{% if user.is_staff %} · staff{% endif %} ·
+    <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button class="btn secondary" type="submit">Sign out</button></form>
+  </div>
+</header>
+{% endif %}
+<main>
+  {% if messages %}{% for message in messages %}<div class="flash {{ message.tags }}">{{ message }}</div>{% endfor %}{% endif %}
+  {% block content %}{% endblock %}
+</main>
+{% block scripts %}{% endblock %}
+</body>
+</html>

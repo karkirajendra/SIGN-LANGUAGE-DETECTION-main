@@ -1,0 +1,52 @@
+{% extends "recognition/base.html" %}
+{% block title %}Dataset{% endblock %}
+{% block content %}
+<h1>Dataset</h1>
+<p class="subtitle">Videos stored for each sign.</p>
+<div class="card">
+  <table>
+    <tr><th>Sign</th><th class="num">Videos</th><th class="num">Target</th><th>Progress</th>{% if is_staff %}<th></th>{% endif %}</tr>
+    {% for row in counts %}
+    <tr>
+      <td><strong>{{ row.sign }}</strong></td>
+      <td class="num">{{ row.count }}</td>
+      <td class="num">{{ row.target }}</td>
+      <td style="width:35%"><div class="bar"><span style="width:{% widthratio row.count row.target 100 %}%"></span></div></td>
+      {% if is_staff %}
+      <td>
+        <form method="post" action="{% url 'delete_sign' %}" onsubmit="return confirm('Delete all videos for {{ row.sign }}? This cannot be undone.');">
+          {% csrf_token %}
+          <input type="hidden" name="sign" value="{{ row.sign }}">
+          <input type="hidden" name="confirm" value="yes">
+          <button class="btn danger" type="submit" {% if row.count == 0 %}disabled{% endif %}>Delete</button>
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<p><a href="{% url 'review' %}">Review recordings (check each one as a skeleton picture) &rarr;</a></p>
+
+{% if is_staff %}
+<h2>Add a sign</h2>
+<div class="card">
+  <p><strong>To add a sign:</strong></p>
+  <ol>
+    <li>Add its name below. It is saved to <code>configs/default.yaml</code> and appears straight away.</li>
+    <li>Record at least <strong>{{ min_videos }}</strong> videos for it on the Collect page.</li>
+    <li>Train again on the Train page. The old model doesn't know the new sign.</li>
+  </ol>
+  <form method="post" action="{% url 'add_sign' %}">
+    {% csrf_token %}
+    <div class="field">
+      <label for="sign_name">New sign name</label>
+      <input type="text" id="sign_name" name="sign_name" placeholder="for example: thanks" maxlength="40" required>
+      <p class="muted">Letters, digits, "_" or "-", starting with a letter. No spaces.</p>
+    </div>
+    <button class="btn" type="submit">Add sign</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

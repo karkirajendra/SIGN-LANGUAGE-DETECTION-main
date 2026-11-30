@@ -1,0 +1,56 @@
+{% extends "recognition/base.html" %}
+{% block title %}Golden ratio{% endblock %}
+{% block content %}
+<h1>Golden ratio face analysis</h1>
+<p class="subtitle">Scores how closely a face's proportions match the golden ratio (1.618), from 1 to 100. This measures proportion only. It is not a judgement of how attractive someone is.</p>
+
+<div class="card">
+  <form method="post" action="{% url 'golden_ratio' %}" enctype="multipart/form-data">
+    {% csrf_token %}
+    <div class="field">
+      <label for="photo">Photo of one face</label>
+      <input type="file" id="photo" name="photo" accept="image/*" capture="user" required>
+      <p class="muted">Upload a straight-on photo, or on a phone choose the camera to take one. JPG or PNG, up to 10 MB.</p>
+    </div>
+    <button class="btn" type="submit">Analyze</button>
+  </form>
+</div>
+
+{% if error %}
+<div class="flash bad" style="margin-top:1rem">{{ error }}</div>
+{% endif %}
+
+{% if result %}
+<h2>Result</h2>
+<div class="grid cols-2">
+  <div class="card">
+    {% if result.photo %}<img src="{{ result.photo }}" alt="Analyzed photo" style="width:100%;border-radius:10px">{% endif %}
+  </div>
+  <div class="card">
+    <div class="kpi">
+      <div class="label">Golden ratio score</div>
+      <div class="value">{{ result.score }} / 100</div>
+    </div>
+    <p><span class="badge {{ result.level }}">{{ result.category }}</span></p>
+    <div class="bar"><span style="width:{{ result.score }}%"></span></div>
+
+    {% for message in result.warnings %}
+    <div class="flash warn" style="margin-top:1rem">{{ message }}</div>
+    {% endfor %}
+
+    <table style="margin-top:1rem">
+      <tr><th>Proportion</th><th class="num">Measured</th><th class="num">Golden ratio</th><th class="num">Closeness</th></tr>
+      {% for m in result.measures %}
+      <tr>
+        <td>{{ m.name }}</td>
+        <td class="num">{{ m.value }}</td>
+        <td class="num">{{ result.phi }}</td>
+        <td class="num">{{ m.closeness }}%</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="muted">Score = average closeness of each proportion to 1.618, scaled to 1–100. Fixed formula: no training data is used.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

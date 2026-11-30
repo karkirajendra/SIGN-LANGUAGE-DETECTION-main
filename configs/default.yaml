@@ -1,0 +1,49 @@
+# Default settings for the sign language detector.
+# Copy this file, change the values, and run with:  SIGNLANG_CONFIG=configs/my.yaml signlang train
+# Any setting can also be overridden with an environment variable of the same name in upper case,
+# e.g. USE_FACE_LANDMARKS=1. The database URL is read from DATABASE_URL only (never stored in a file).
+
+# Data and model locations (relative to the project root). Give each language its own pair.
+data_path: MP_Data            # recorded videos, one folder per sign
+model_path: sign1.keras       # trained model used by live and evaluate
+
+# Signs to recognize (order matters: it defines the model's output classes)
+signs: ["please", "yes"]   # quote names: unquoted yes/no/on/off become booleans in YAML
+
+# Data collection
+no_sequences: 30          # videos per sign
+sequence_length: 30       # frames per video
+countdown_seconds: 3      # pause before each recorded video
+min_hand_rate: 0.5       # warn when a video has hands in less than this share of its frames
+storage_dtype: float16    # precision of stored sequences (float16 halves the size)
+
+# Features
+use_face_landmarks: false     # adds 1404 face features; compare with cross-validation before enabling
+normalize_landmarks: true     # body-relative coordinates; changing it requires retraining
+
+# Training
+architecture: lstm        # lstm (stacked LSTMs) or conv_gru (1-D convolutions + GRU); compare with cross-validation
+epochs: 800               # upper bound; early stopping usually stops sooner
+batch_size: 32
+early_stopping_patience: 40
+validation_split: 0.1     # fraction of the training data used for validation
+test_size: 0.15
+random_state: 42
+cv_folds: 5
+
+# Augmentation (training data only)
+augment_copies: 2
+augment_noise: 0.01
+augment_scale: 0.05
+
+# MediaPipe
+min_detection_confidence: 0.5
+min_tracking_confidence: 0.5
+
+# Camera and hand labels
+mirror_camera: true       # flip the image so the signer sees a mirror view
+swap_hand_labels: null    # null = swap when mirroring is on; set true/false to force
+
+# Real-time prediction
+threshold: 0.8            # minimum smoothed confidence to accept a sign
+smoothing_window: 5       # average the last N predictions

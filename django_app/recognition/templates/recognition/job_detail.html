@@ -1,0 +1,32 @@
+{% extends "recognition/base.html" %}
+{% block title %}Job {{ job.pk }}{% endblock %}
+{% block content %}
+<h1>Job #{{ job.pk }}: {{ job.kind }}</h1>
+<p class="subtitle"><code>{{ job.command }}</code></p>
+<p>
+  <span id="status" class="badge {% if job.status == 'finished' %}ok{% elif job.status == 'failed' %}bad{% else %}warn{% endif %}">{{ job.get_status_display }}</span>
+  <span class="muted" id="code">{% if job.exit_code is not None %}exit code {{ job.exit_code }}{% endif %}</span>
+</p>
+<pre class="log" id="log">{{ log }}</pre>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var status = document.getElementById('status');
+  var log = document.getElementById('log');
+  var code = document.getElementById('code');
+  var url = "{% url 'api_job' job.pk %}";
+  function poll() {
+    fetch(url, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (d) {
+      log.textContent = d.log;
+      log.scrollTop = log.scrollHeight;
+      status.textContent = d.status === 'running' ? 'Running' : (d.status === 'finished' ? 'Finished' : 'Failed');
+      status.className = 'badge ' + (d.status === 'finished' ? 'ok' : d.status === 'failed' ? 'bad' : 'warn');
+      code.textContent = d.exit_code === null ? '' : 'exit code ' + d.exit_code;
+      if (d.status === 'running') { setTimeout(poll, 2000); }
+    }).catch(function () { setTimeout(poll, 4000); });
+  }
+  if (status.textContent.trim() === 'Running') { poll(); }
+})();
+</script>
+{% endblock %}

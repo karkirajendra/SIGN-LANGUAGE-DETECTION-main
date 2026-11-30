@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest==8.3.3 ruff==0.6.9 django==5.1.4
+      - name: Lint
+        run: ruff check signlang tests django_app
+      - name: Unit tests
+        run: python -m pytest -q tests
+      - name: Django tests
+        run: cd django_app && python manage.py test recognition

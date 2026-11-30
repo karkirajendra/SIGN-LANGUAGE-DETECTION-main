@@ -3,18 +3,19 @@ clear messages for too little data, and the unique sign/sequence constraint.
 
 Run from the project root:  python -m pytest -q tests
 """
+
 import os
 
 import numpy as np
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from src import mediapipe_utils as mu
-from src import storage
-from src.config import NUM_FEATURES
-from src.data_utils import create_label_map, load_sequences
-from src.model_utils import build_model, check_model_input
-from scripts import collect_data
+from signlang import mediapipe_utils as mu
+from signlang import storage
+from signlang.commands import collect as collect_data
+from signlang.config import NUM_FEATURES
+from signlang.data_utils import create_label_map, load_sequences
+from signlang.model_utils import build_model, check_model_input
 
 
 def test_check_model_input_accepts_match_and_explains_mismatch():
@@ -67,8 +68,7 @@ def test_too_few_sequences_gives_clear_message(tmp_path, monkeypatch):
     storage.save_sequence("yes", 1, frames)
     signs = np.array(["please", "yes"])
     with pytest.raises(RuntimeError, match="too few for: please"):
-        load_sequences(signs, no_sequences=2, sequence_length=3,
-                       label_map=create_label_map(signs))
+        load_sequences(signs, no_sequences=2, sequence_length=3, label_map=create_label_map(signs))
 
 
 def test_unique_sign_sequence_constraint(tmp_path, monkeypatch):

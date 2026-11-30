@@ -1,0 +1,42 @@
+{% extends "recognition/base.html" %}
+{% load static %}
+{% block title %}Live{% endblock %}
+{% block content %}
+<h1>Live recognition</h1>
+<p class="subtitle">Recognised signs appear as a sentence. The browser sends about five frames a second to the server.</p>
+
+{% if model.ready %}
+<div class="grid cols-2">
+  <div>
+    <div class="camera"><video id="preview" autoplay muted playsinline></video></div>
+    <p style="margin-top:0.8rem;">
+      <button id="start" class="btn" type="button">Start</button>
+      <button id="stop" class="btn secondary" type="button" disabled>Stop</button>
+      <span id="hands" class="badge info" style="margin-left:0.6rem;">Not started</span>
+    </p>
+    <p id="error" class="flash bad hidden"></p>
+  </div>
+  <div class="card">
+    <div class="muted">Sentence</div>
+    <div id="sentence" class="sentence">&nbsp;</div>
+    <h2>Confidence</h2>
+    <div id="bars">
+      {% for name in names %}
+      <div style="margin-bottom:0.7rem;">
+        <div style="display:flex;justify-content:space-between;"><strong>{{ name }}</strong><span id="pct-{{ forloop.counter0 }}" class="muted">0%</span></div>
+        <div class="bar"><span id="bar-{{ forloop.counter0 }}" style="width:0%"></span></div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="card"><p>No trained model yet. <a href="{% url 'train' %}">Train one</a> first.</p></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if model.ready %}
+<canvas id="frame-canvas" class="hidden" width="640" height="480"></canvas>
+<script src="{% static 'recognition/live.js' %}" data-frame-url="{% url 'api_live_frame' %}" data-stop-url="{% url 'api_live_stop' %}"></script>
+{% endif %}
+{% endblock %}
