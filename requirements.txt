@@ -1,0 +1,12 @@
+# Verified working set (Python 3.12). Newer mediapipe (>=0.10.30) removed mp.solutions,
+# and newer TensorFlow/numpy conflict with mediapipe 0.10.21.
+mediapipe==0.10.21
+tensorflow==2.16.2
+keras==3.15.1
+numpy==1.26.4
+opencv-python==4.10.0.84
+scikit-learn==1.5.2
+protobuf==4.25.9
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.10   # PostgreSQL driver (only needed when DATABASE_URL uses postgresql+psycopg2)
+pymysql==1.1.1            # MySQL driver (only needed when DATABASE_URL uses mysql+pymysql)
