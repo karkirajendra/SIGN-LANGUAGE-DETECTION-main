@@ -26,9 +26,9 @@ def setup_logging(name, log_file=None):
     return path
 
 
-def new_run_dir():
-    """Create and return runs/<YYYYMMDD-HHMMSS>/ for one training run."""
-    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+def new_run_dir(prefix=""):
+    """Create and return runs/<prefix><YYYYMMDD-HHMMSS>/ for one run (training, or prefix='cv-')."""
+    run_id = prefix + datetime.now().strftime("%Y%m%d-%H%M%S")
     path = os.path.join(RUNS_DIR, run_id)
     os.makedirs(path, exist_ok=True)
     return path

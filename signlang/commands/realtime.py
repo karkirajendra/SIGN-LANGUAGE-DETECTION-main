@@ -13,7 +13,7 @@ from tensorflow.keras.models import load_model
 from signlang.config import MODEL_NAME, NUM_FEATURES, sequence_length, signs, threshold
 from signlang.live import CaptureThread, Recognizer
 from signlang.mediapipe_utils import create_tracker, mirror_frame
-from signlang.model_meta import check_meta
+from signlang.model_meta import check_meta, require_model
 from signlang.model_utils import check_model_input
 from signlang.run_utils import setup_logging
 from signlang.visualization import draw_fps, draw_hint_bar, draw_sentence, draw_status, prob_viz
@@ -25,6 +25,10 @@ log = logging.getLogger("realtime")
 
 def main():
     setup_logging("realtime")
+    try:
+        require_model(MODEL_NAME)
+    except ValueError as err:
+        raise SystemExit(str(err)) from err
     model = load_model(MODEL_NAME)
     try:
         check_model_input(model, sequence_length, NUM_FEATURES)  # fail fast, before the webcam opens

@@ -2,7 +2,7 @@
 
 Start it with:  signlang app      (or:  streamlit run signlang/webapp/app.py)
 
-The webcam used by Collect and Live is the one on the machine running the app.
+The webcam used by Collect, Cross-validation and Live is the one on the machine running the app.
 """
 
 import math
@@ -23,7 +23,10 @@ if PROJECT_ROOT not in sys.path:
 
 from signlang import storage  # noqa: E402
 from signlang.config import (  # noqa: E402
+    ARCHITECTURE,
     COUNTDOWN_SECONDS,
+    CV_FOLDS,
+    EPOCHS,
     MIRROR_CAMERA,
     MODEL_NAME,
     NORMALIZE_LANDMARKS,
@@ -35,77 +38,206 @@ from signlang.config import (  # noqa: E402
     signs,
     threshold,
 )
-from signlang.webapp.data import active_model_info, delete_sign_samples, list_runs  # noqa: E402
+from signlang.model_meta import require_model  # noqa: E402
+from signlang.webapp.data import (  # noqa: E402
+    active_model_info,
+    confusion_rows,
+    delete_sign_samples,
+    list_cv_results,
+    list_runs,
+)
+from signlang.webapp.theme import (  # noqa: E402
+    apply_theme,
+    badge,
+    bar_chart,
+    confusion_chart,
+    empty_state,
+    page_header,
+    show_badge,
+)
 
 COLORS = [(245, 117, 16), (117, 245, 16), (16, 117, 245), (245, 16, 117), (16, 245, 245), (200, 200, 40)]
+SIGN_NAMES = [str(s) for s in signs]
 
 
-def run_command(args):
-    """Run a signlang command and stream its output into the page."""
-    output = st.empty()
-    lines = []
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "signlang", *args],
-        cwd=PROJECT_ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=os.environ.copy(),
-    )
-    for line in proc.stdout:
-        lines.append(line.rstrip())
-        output.code("\n".join(lines[-200:]))
-    code = proc.wait()
-    if code == 0:
-        st.success(f"`signlang {' '.join(args)}` finished.")
-    else:
-        st.error(f"`signlang {' '.join(args)}` stopped with exit code {code}. See the output above.")
+# ---------------------------------------------------------------- helpers
+
+
+def percent(value):
+    return f"{value:.1%}"
+
+
+def run_command(args, title):
+    """Run a signlang command and stream its output into an expandable status box."""
+    command = f"signlang {' '.join(args)}"
+    with st.status(f"{title}...", expanded=True) as status:
+        output = st.empty()
+        lines = []
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "signlang", *args],
+            cwd=PROJECT_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=os.environ.copy(),
+        )
+        for line in proc.stdout:
+            lines.append(line.rstrip())
+            output.code("\n".join(lines[-150:]), language="text")
+        code = proc.wait()
+        if code == 0:
+            status.update(label=f"{title}: finished", state="complete", expanded=False)
+        else:
+            status.update(label=f"{title}: stopped with exit code {code}", state="error", expanded=True)
+    if code != 0:
+        st.error(f"`{command}` did not finish. Check the output above and the log in logs/.")
+    return code
+
+
+@st.cache_resource(show_spinner="Loading model...")
+def load_active_model():
+    from tensorflow.keras.models import load_model
+
+    from signlang.model_meta import check_meta
+    from signlang.model_utils import check_model_input
+
+    require_model(MODEL_NAME)
+    model = load_model(MODEL_NAME)
+    check_model_input(model, sequence_length, NUM_FEATURES)
+    check_meta(MODEL_NAME)
+    return model
+
+
+# ---------------------------------------------------------------- pages
 
 
 def page_dashboard():
-    st.header("Dashboard")
+    page_header("Dashboard", "Your data, the active model and every experiment in one place.")
     info = active_model_info()
     runs = list_runs()
+    cv_runs = list_cv_results()
     counts = storage.count_sequences()
+    total = sum(counts.values())
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Active model", "ready" if info["exists"] and info["has_meta"] else "not trained")
-    c2.metric("Test accuracy (latest run)", f"{runs[0]['test_accuracy']:.1%}" if runs else "-")
-    c3.metric("Training runs", len(runs))
+    model_ready = info["exists"] and info["has_meta"]
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.metric("Active model", "Ready" if model_ready else "Not trained")
+    with k2:
+        if runs:
+            delta = None
+            if len(runs) > 1:
+                delta = f"{(runs[0]['test_accuracy'] - runs[1]['test_accuracy']) * 100:+.1f} pts vs previous"
+            st.metric("Test accuracy", percent(runs[0]["test_accuracy"]), delta=delta)
+        else:
+            st.metric("Test accuracy", "-")
+    with k3:
+        st.metric("Sequences stored", f"{total}", help=f"Across {len(counts)} sign(s)")
+    with k4:
+        if cv_runs:
+            cv = cv_runs[0]
+            st.metric("Cross-validation", percent(cv["mean_accuracy"]), help=f"Mean over {cv['folds']} folds")
+        else:
+            st.metric("Cross-validation", "-")
 
-    st.subheader("Sequences per sign")
-    if counts:
-        st.bar_chart(pd.DataFrame({"sign": list(counts), "sequences": list(counts.values())}), x="sign", y="sequences")
-    else:
-        st.info("No data yet. Use the Collect page to record samples.")
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        st.subheader("Sequences per sign")
+        if counts:
+            rows = [{"sign": s, "sequences": counts.get(s, 0)} for s in SIGN_NAMES]
+            st.altair_chart(bar_chart(rows, "sign", "sequences"), use_container_width=True)
+            st.caption(f"Target: {no_sequences} sequences per sign.")
+        else:
+            empty_state("No data yet", "Record samples on the **Collect** page to get started.")
+    with right:
+        st.subheader("Latest model")
+        if runs:
+            latest = runs[0]
+            with st.container(border=True):
+                st.markdown(f"**Run** `{latest['run']}`")
+                st.markdown(
+                    f"{badge(latest['settings'].get('architecture', ARCHITECTURE), 'info')} "
+                    f"{badge(f'{latest['epochs_run']} epochs', 'info')}",
+                    unsafe_allow_html=True,
+                )
+                st.altair_chart(
+                    confusion_chart(confusion_rows(latest["confusion_matrix"], SIGN_NAMES), SIGN_NAMES),
+                    use_container_width=True,
+                )
+        else:
+            if model_ready:
+                empty_state(
+                    "Model found, no run record",
+                    "The active model was not trained through the app, so no metrics are shown.",
+                )
+            else:
+                empty_state("No trained model", "Train on the **Train** page. Results appear here.")
 
     st.subheader("Training runs")
     if runs:
-        rows = [
-            {
-                "run": r["run"],
-                "test accuracy": round(r["test_accuracy"], 4),
-                "epochs": r["epochs_run"],
-                "folder": r["folder"],
-            }
-            for r in runs
-        ]
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Run": r["run"],
+                        "Test accuracy": percent(r["test_accuracy"]),
+                        "Epochs": r["epochs_run"],
+                        "Architecture": r["settings"].get("architecture", "-"),
+                    }
+                    for r in runs
+                ]
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
     else:
-        st.info("No training runs yet. Use the Train page.")
+        st.caption("No training runs yet.")
+
+    st.subheader("Cross-validation")
+    if cv_runs:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Run": c["run"],
+                        "Mean accuracy": percent(c["mean_accuracy"]),
+                        "Std": f"{c['std_accuracy']:.3f}",
+                        "Folds": c["folds"],
+                        "Architecture": c["architecture"],
+                    }
+                    for c in cv_runs
+                ]
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("No cross-validation results yet. Run it on the **Cross-validation** page.")
 
 
 def page_collect():
-    st.header("Collect samples")
-    st.caption("New videos are added after any existing ones for the sign. Switching page stops recording.")
-    sign = st.selectbox("Sign", [str(s) for s in signs])
-    count = st.number_input("Videos to record", min_value=1, max_value=100, value=5, step=1)
-    start = st.button("Start recording", type="primary")
-    status = st.empty()
-    progress = st.progress(0.0)
-    preview = st.empty()
-    if not start:
-        return
+    page_header("Collect samples", "Record short videos of each sign. The camera must see the signer's upper body.")
+    counts = storage.count_sequences()
+
+    settings_col, preview_col = st.columns([1, 2], gap="large")
+    with settings_col:
+        with st.container(border=True):
+            sign = st.selectbox("Sign", SIGN_NAMES)
+            count = st.number_input("Videos to record", min_value=1, max_value=100, value=5, step=1)
+            st.metric("Stored for this sign", counts.get(sign, 0), help=f"Target: {no_sequences}")
+            start = st.button("Start recording", type="primary", use_container_width=True)
+            st.caption(
+                f"Each video is {sequence_length} frames after a {COUNTDOWN_SECONDS:g}-second countdown. "
+                "New videos are added after the existing ones."
+            )
+        status = st.empty()
+        progress = st.progress(0.0)
+
+    with preview_col:
+        preview = st.empty()
+        if not start:
+            preview.info("The camera preview appears here when recording starts.")
+            return
 
     from signlang.mediapipe_utils import (
         create_tracker,
@@ -119,7 +251,7 @@ def page_collect():
     if not cap.isOpened():
         st.error("Cannot open the webcam on this machine.")
         return
-    existing = storage.count_sequences().get(sign, 0)
+    existing = counts.get(sign, 0)
     total_frames = int(count) * sequence_length
     done = 0
     try:
@@ -132,8 +264,8 @@ def page_collect():
                         st.error("Webcam read failed.")
                         return
                     remaining = math.ceil(end - time.monotonic())
-                    status.info(f"Video {i + 1}/{int(count)} starts in {remaining} s")
-                    preview.image(cv2.cvtColor(mirror_frame(frame), cv2.COLOR_BGR2RGB))
+                    status.info(f"Video {i + 1} of {int(count)} starts in {remaining} s")
+                    preview.image(cv2.cvtColor(mirror_frame(frame), cv2.COLOR_BGR2RGB), use_column_width="always")
                     time.sleep(0.03)
 
                 frames = []
@@ -145,51 +277,129 @@ def page_collect():
                     image, results = mediapipe_detection(mirror_frame(frame), tracker)
                     draw_styled_landmarks(image, results)
                     frames.append(extractk(results))
-                    preview.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
-                    status.info(f"Recording '{sign}' video {i + 1}/{int(count)}: frame {f + 1}/{sequence_length}")
+                    preview.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), use_column_width="always")
+                    status.info(
+                        f"Recording '{sign}': video {i + 1} of {int(count)}, frame {f + 1} of {sequence_length}"
+                    )
                     done += 1
-                    progress.progress(min(done / total_frames, 1.0))
+                    progress.progress(min(done / total_frames, 1.0), text=f"{done} of {total_frames} frames")
                 storage.save_sequence(sign, existing + i, np.stack(frames))
-        st.success(f"Saved {int(count)} video(s) for '{sign}'.")
+        status.success(f"Saved {int(count)} video(s) for '{sign}'.")
     finally:
         cap.release()
 
 
 def page_train():
-    st.header("Train")
-    st.caption("Trains on all stored samples. Each run is kept in runs/ and becomes the active model.")
-    if st.button("Start training", type="primary"):
-        run_command(["train"])
+    page_header("Train", "Train the model on all stored samples. Each run is saved and becomes the active model.")
+    counts = storage.count_sequences()
+    ready = all(counts.get(s, 0) >= 2 for s in SIGN_NAMES)
+
+    with st.container(border=True):
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Architecture", ARCHITECTURE)
+        c2.metric("Max epochs", EPOCHS, help="Early stopping usually finishes sooner")
+        c3.metric("Signs", len(SIGN_NAMES))
+        if not ready:
+            st.warning("Each sign needs at least 2 stored videos before training.")
+        if st.button("Start training", type="primary", disabled=not ready):
+            run_command(["train"], "Training")
+
+    runs = list_runs()
+    if runs:
+        latest = runs[0]
+        st.subheader("Latest run")
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Test accuracy", percent(latest["test_accuracy"]))
+        m2.metric("Epochs run", latest["epochs_run"])
+        m3.metric("Run", latest["run"])
 
 
 def page_evaluate():
-    st.header("Evaluate")
-    st.caption("Accuracy, per-sign precision and recall, and the confusion matrix on the test split.")
+    page_header("Evaluate", "Accuracy and per-sign results on the held-out test split of the active model.")
+    info = active_model_info()
+    if not info["exists"]:
+        empty_state("No active model", "Train a model first, on the **Train** page.")
+        return
     if st.button("Evaluate active model", type="primary"):
-        run_command(["evaluate"])
+        run_command(["evaluate"], "Evaluating")
 
 
-@st.cache_resource(show_spinner="Loading model...")
-def load_active_model():
-    from tensorflow.keras.models import load_model
+def page_cross_validation():
+    page_header(
+        "Cross-validation",
+        f"{CV_FOLDS}-fold stratified cross-validation: every sequence is tested by a model that never saw it. "
+        "The most reliable accuracy estimate when data is limited.",
+    )
+    counts = storage.count_sequences()
+    needed = CV_FOLDS
+    short = [s for s in SIGN_NAMES if counts.get(s, 0) < needed]
+    with st.container(border=True):
+        st.markdown(
+            f"Runs {CV_FOLDS} folds with the **{ARCHITECTURE}** architecture. "
+            "Takes several minutes on CPU. Results are saved to `runs/cv-*/`."
+        )
+        if short:
+            st.warning(f"Need at least {needed} videos per sign. Short: {', '.join(short)}.")
+        if st.button("Run cross-validation", type="primary", disabled=bool(short)):
+            run_command(["cv"], "Cross-validation")
 
-    from signlang.model_meta import check_meta
-    from signlang.model_utils import check_model_input
+    results = list_cv_results()
+    st.subheader("Results")
+    if not results:
+        empty_state("No results yet", "Run cross-validation above. Each run appears here.")
+        return
 
-    model = load_model(MODEL_NAME)
-    check_model_input(model, sequence_length, NUM_FEATURES)
-    check_meta(MODEL_NAME)
-    return model
+    labels = [f"{r['run']}  ({r['architecture']}, {r['folds']} folds)" for r in results]
+    choice = st.selectbox("Run", labels, index=0)
+    cv = results[labels.index(choice)]
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Mean accuracy", percent(cv["mean_accuracy"]))
+    m2.metric("Standard deviation", f"{cv['std_accuracy']:.3f}")
+    m3.metric("Folds", cv["folds"])
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown("**Accuracy per fold**")
+        fold_rows = [{"fold": f"Fold {i + 1}", "accuracy": a} for i, a in enumerate(cv["fold_accuracy"])]
+        st.altair_chart(bar_chart(fold_rows, "fold", "accuracy", height=220), use_container_width=True)
+    with right:
+        st.markdown("**Confusion matrix (all folds pooled)**")
+        st.altair_chart(
+            confusion_chart(confusion_rows(cv["confusion_matrix"], SIGN_NAMES), SIGN_NAMES),
+            use_container_width=True,
+        )
+
+    st.markdown("**Per sign**")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Sign": s,
+                    "Precision": round(cv["per_sign"][s]["precision"], 3),
+                    "Recall": round(cv["per_sign"][s]["recall"], 3),
+                    "F1": round(cv["per_sign"][s]["f1-score"], 3),
+                    "Sequences": cv["sequences_per_sign"].get(s, 0),
+                }
+                for s in SIGN_NAMES
+            ]
+        ),
+        use_container_width=True,
+        hide_index=True,
+    )
 
 
 def page_live():
-    st.header("Live recognition")
-    st.caption("Shows the recognized sentence and confidence bars. Switching page stops it.")
-    start = st.button("Start", type="primary")
-    sentence_box = st.empty()
-    preview = st.empty()
+    page_header("Live recognition", "Recognised signs appear as a sentence. Switching page stops the camera.")
+    start = st.button("Start camera", type="primary")
     if not start:
+        info = active_model_info()
+        if not info["exists"]:
+            empty_state("No active model", "Train a model first, then return here.")
+        else:
+            st.info("Press **Start camera** to begin.")
         return
+
     try:
         model = load_active_model()
     except ValueError as err:
@@ -199,6 +409,15 @@ def page_live():
     from signlang.live import Recognizer
     from signlang.mediapipe_utils import create_tracker, mirror_frame
     from signlang.visualization import prob_viz
+
+    video_col, info_col = st.columns([3, 2], gap="large")
+    with info_col:
+        sentence_box = st.empty()
+        hands_box = st.empty()
+        st.markdown("**Confidence**")
+        bars = [st.empty() for _ in SIGN_NAMES]
+    with video_col:
+        preview = st.empty()
 
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
@@ -214,63 +433,119 @@ def page_live():
                 image = recognizer.process(mirror_frame(frame))
                 if recognizer.avg is not None:
                     image = prob_viz(recognizer.avg, signs, image, COLORS)
-                sentence_box.subheader("Sentence: " + (" ".join(recognizer.sentence) or "..."))
-                preview.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+                    for i, name in enumerate(SIGN_NAMES):
+                        p = float(recognizer.avg[i])
+                        bars[i].progress(min(max(p, 0.0), 1.0), text=f"{name}  {p:.0%}")
+                sentence_box.markdown(
+                    f'<div class="sl-sentence">{" ".join(recognizer.sentence) or "&nbsp;"}</div>',
+                    unsafe_allow_html=True,
+                )
+                hands_box.markdown(
+                    badge("Hands detected", "ok") if recognizer.hands_ok else badge("No hands", "warn"),
+                    unsafe_allow_html=True,
+                )
+                preview.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), use_column_width="always")
     finally:
         cap.release()
 
 
 def page_dataset():
-    st.header("Dataset")
+    page_header("Dataset", "Stored sequences per sign, and removing a sign's data.")
     counts = storage.count_sequences()
-    rows = [{"sign": str(s), "sequences": counts.get(str(s), 0)} for s in signs]
+    rows = [{"Sign": s, "Sequences": counts.get(s, 0), "Target": no_sequences} for s in SIGN_NAMES]
+    st.altair_chart(
+        bar_chart([{"sign": s, "sequences": counts.get(s, 0)} for s in SIGN_NAMES], "sign", "sequences", 220),
+        use_container_width=True,
+    )
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
     st.caption(f"Storage: {'database' if storage.using_database() else 'files under MP_Data/'}")
 
-    st.subheader("Delete samples")
-    st.caption("Removes every stored video for one sign. This cannot be undone.")
-    for s in [str(s) for s in signs]:
-        confirm = st.checkbox(f"I want to delete all '{s}' samples", key=f"confirm_{s}")
-        if confirm and st.button(f"Delete '{s}' samples", key=f"delete_{s}"):
-            delete_sign_samples(s)
-            st.success(f"Deleted samples for '{s}'.")
-            st.rerun()
+    st.subheader("Delete a sign's samples")
+    with st.container(border=True):
+        st.markdown("Removes every stored video for one sign. **This cannot be undone.**")
+        for s in SIGN_NAMES:
+            c1, c2 = st.columns([3, 1])
+            with c1:
+                confirm = st.checkbox(f"Confirm deleting all '{s}' samples", key=f"confirm_{s}")
+            with c2:
+                if st.button(f"Delete '{s}'", key=f"delete_{s}", disabled=not confirm, use_container_width=True):
+                    delete_sign_samples(s)
+                    st.toast(f"Deleted samples for '{s}'.")
+                    st.rerun()
 
 
 def page_settings():
-    st.header("Settings")
-    st.caption(
-        "Read from configs/default.yaml. Environment variables override them. Edit the file, then restart the app."
-    )
-    rows = {
-        "signs": ", ".join(str(s) for s in signs),
-        "sequences per sign": no_sequences,
-        "frames per sequence": sequence_length,
-        "features per frame": NUM_FEATURES,
-        "use face landmarks": USE_FACE_LANDMARKS,
-        "normalize landmarks": NORMALIZE_LANDMARKS,
-        "mirror camera": MIRROR_CAMERA,
-        "swap hand labels": SWAP_HAND_LABELS,
-        "prediction threshold": threshold,
-        "active model": MODEL_NAME,
-        "storage": "database" if storage.using_database() else "files",
+    page_header("Settings", "The active configuration. Change it in configs/default.yaml, then restart the app.")
+    groups = {
+        "Signs and capture": {
+            "Signs": ", ".join(SIGN_NAMES),
+            "Videos per sign": no_sequences,
+            "Frames per video": sequence_length,
+            "Countdown": f"{COUNTDOWN_SECONDS:g} s",
+            "Mirror camera": "on" if MIRROR_CAMERA else "off",
+            "Swap hand labels": "on" if SWAP_HAND_LABELS else "off",
+        },
+        "Features and model": {
+            "Face landmarks": "on" if USE_FACE_LANDMARKS else "off",
+            "Normalised coordinates": "on" if NORMALIZE_LANDMARKS else "off",
+            "Features per frame": NUM_FEATURES,
+            "Architecture": ARCHITECTURE,
+            "Active model": os.path.basename(MODEL_NAME),
+        },
+        "Recognition and storage": {
+            "Prediction threshold": f"{threshold:.2f}",
+            "Storage": "database" if storage.using_database() else "files",
+            "Cross-validation folds": CV_FOLDS,
+        },
     }
-    st.table(pd.DataFrame({"setting": list(rows), "value": [str(v) for v in rows.values()]}))
+    cols = st.columns(len(groups), gap="large")
+    for col, (title, items) in zip(cols, groups.items(), strict=False):
+        with col:
+            with st.container(border=True):
+                st.markdown(f"**{title}**")
+                st.dataframe(
+                    pd.DataFrame({"Setting": list(items), "Value": [str(v) for v in items.values()]}),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+
+
+PAGES = {
+    "Dashboard": (page_dashboard, "📊"),
+    "Collect": (page_collect, "🎥"),
+    "Train": (page_train, "🧠"),
+    "Evaluate": (page_evaluate, "✅"),
+    "Cross-validation": (page_cross_validation, "🔁"),
+    "Live": (page_live, "🤟"),
+    "Dataset": (page_dataset, "🗂️"),
+    "Settings": (page_settings, "⚙️"),
+}
+
+
+def render_sidebar():
+    with st.sidebar:
+        st.markdown('<div class="sl-brand">🤟 Sign Language</div>', unsafe_allow_html=True)
+        st.markdown('<div class="sl-brand-sub">MediaPipe + neural network</div>', unsafe_allow_html=True)
+        st.divider()
+        labels = [f"{icon}  {name}" for name, (_, icon) in PAGES.items()]
+        choice = st.radio("Navigate", labels, label_visibility="collapsed")
+        st.divider()
+        info = active_model_info()
+        show_badge(
+            "Model ready" if info["exists"] and info["has_meta"] else "No model", "ok" if info["exists"] else "warn"
+        )
+        counts = storage.count_sequences()
+        st.caption(
+            f"{sum(counts.values())} sequences · {ARCHITECTURE} · {'database' if storage.using_database() else 'files'}"
+        )
+    return choice.split("  ", 1)[1]
 
 
 def main():
-    st.set_page_config(page_title="Sign Language Detection", layout="wide")
-    pages = {
-        "Dashboard": page_dashboard,
-        "Collect": page_collect,
-        "Train": page_train,
-        "Evaluate": page_evaluate,
-        "Live": page_live,
-        "Dataset": page_dataset,
-        "Settings": page_settings,
-    }
-    choice = st.sidebar.radio("Go to", list(pages))
-    pages[choice]()
+    st.set_page_config(page_title="Sign Language Detection", page_icon="🤟", layout="wide")
+    apply_theme()
+    page = render_sidebar()
+    PAGES[page][0]()
 
 
 main()

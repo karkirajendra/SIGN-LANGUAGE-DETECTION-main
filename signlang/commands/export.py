@@ -21,7 +21,7 @@ from tensorflow.keras.layers import GRU, LSTM, Input, InputLayer
 from tensorflow.keras.models import Sequential, load_model
 
 from signlang.config import MODEL_NAME, NUM_FEATURES, sequence_length
-from signlang.model_meta import check_meta, meta_path
+from signlang.model_meta import check_meta, meta_path, require_model
 from signlang.model_utils import check_model_input
 from signlang.run_utils import setup_logging
 
@@ -87,6 +87,10 @@ def main():
     setup_logging("export")
     quantize = "--quantize" in sys.argv
     float16 = "--float16" in sys.argv
+    try:
+        require_model(MODEL_NAME)
+    except ValueError as err:
+        raise SystemExit(str(err)) from err
     model = load_model(MODEL_NAME)
     check_model_input(model, sequence_length, NUM_FEATURES)
     check_meta(MODEL_NAME)

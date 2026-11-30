@@ -49,3 +49,12 @@ def check_meta(model_path):
             "The saved model does not match the current settings (" + "; ".join(problems) + "). "
             "Change the settings to match the model, or retrain with the current ones."
         )
+
+
+def require_model(model_path):
+    """Raise a clear error if there is no trained model yet, before TensorFlow tries to open it."""
+    if not os.path.exists(model_path):
+        raise ValueError(
+            f"No trained model found at {model_path}. Train one first: run `signlang train` "
+            "(it needs collected data: run `signlang collect` first)."
+        )
