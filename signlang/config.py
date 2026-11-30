@@ -82,6 +82,28 @@ if not all(isinstance(s, str) for s in _sign_names):
         'Quote them in YAML, e.g. signs: ["please", "yes"]. Unquoted yes/no/on/off become booleans.'
     )
 signs = np.array(_sign_names)
+
+
+def load_signs():
+    """The sign list as the config file says it is now, read fresh on each call.
+
+    The web apps use this so a sign added to the config shows up without a restart. The SIGNS
+    environment variable, if set, still wins, and then the list is the one loaded at startup.
+    """
+    if os.getenv("SIGNS") is not None:
+        return [str(s) for s in signs]
+    data = _load_yaml(DEFAULT_CONFIG_FILE)
+    if os.path.abspath(CONFIG_FILE) != os.path.abspath(DEFAULT_CONFIG_FILE):
+        data.update(_load_yaml(CONFIG_FILE))
+    names = data.get("signs")
+    if not isinstance(names, list) or not all(isinstance(s, str) for s in names):
+        raise ValueError(
+            f"The 'signs' setting must be a list of text names, but the settings file gave {names!r}. "
+            'Quote them in YAML, e.g. signs: ["please", "yes"].'
+        )
+    return list(names)
+
+
 no_sequences = _setting("no_sequences", int)
 sequence_length = _setting("sequence_length", int)
 COUNTDOWN_SECONDS = _setting("countdown_seconds", float)

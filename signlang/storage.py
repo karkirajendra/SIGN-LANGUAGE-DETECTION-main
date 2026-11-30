@@ -10,6 +10,7 @@ Examples:
 """
 
 import os
+import shutil
 
 import numpy as np
 from sqlalchemy import (
@@ -176,3 +177,62 @@ def count_sequences():
         if os.path.isdir(label_dir):
             counts[label] = sum(1 for d in os.listdir(label_dir) if d.isdigit())
     return counts
+
+
+def list_sequences(label):
+    """Sequence numbers stored for one sign, in order."""
+    if using_database():
+        query = (
+            select(sign_samples.c.sequence_no).where(sign_samples.c.label == label).order_by(sign_samples.c.sequence_no)
+        )
+        with _get_engine().connect() as conn:
+            return [int(n) for (n,) in conn.execute(query)]
+    label_dir = os.path.join(DATA_PATH, str(label))
+    if not os.path.isdir(label_dir):
+        return []
+    return sorted(int(d) for d in os.listdir(label_dir) if d.isdigit())
+
+
+def load_sequence(label, sequence_no):
+    """One stored sequence as float32, shape (frames, NUM_FEATURES)."""
+    if using_database():
+        query = select(sign_samples.c.frames, sign_samples.c.features, sign_samples.c.data, sign_samples.c.dtype).where(
+            sign_samples.c.label == label, sign_samples.c.sequence_no == sequence_no
+        )
+        with _get_engine().connect() as conn:
+            row = conn.execute(query).first()
+        if row is None:
+            raise KeyError(f"No sequence {sequence_no} for '{label}'.")
+        frames, features, data, dtype = row
+        return np.frombuffer(data, dtype=dtype).reshape(frames, features).astype(np.float32)
+    seq_dir = os.path.join(DATA_PATH, str(label), str(sequence_no))
+    if not os.path.isdir(seq_dir):
+        raise KeyError(f"No sequence {sequence_no} for '{label}'.")
+    frame_files = sorted((f for f in os.listdir(seq_dir) if f.endswith(".npy")), key=lambda f: int(f[:-4]))
+    return np.stack([np.load(os.path.join(seq_dir, f)) for f in frame_files]).astype(np.float32)
+
+
+def delete_sequence(label, sequence_no):
+    """Delete one stored sequence.
+
+    File mode renumbers the rest to 0, 1, 2, ... because training stops at the first gap.
+    """
+    if using_database():
+        with _get_engine().begin() as conn:
+            conn.execute(
+                delete(sign_samples).where(sign_samples.c.label == label, sign_samples.c.sequence_no == sequence_no)
+            )
+        return
+    label_dir = os.path.join(DATA_PATH, str(label))
+    seq_dir = os.path.join(label_dir, str(sequence_no))
+    if not os.path.isdir(seq_dir):
+        raise KeyError(f"No sequence {sequence_no} for '{label}'.")
+    shutil.rmtree(seq_dir)
+    remaining = list_sequences(label)
+    for new_no, old_no in enumerate(remaining):
+        if new_no != old_no:
+            os.rename(os.path.join(label_dir, str(old_no)), os.path.join(label_dir, f"tmp_{new_no}"))
+    for new_no, _ in enumerate(remaining):
+        tmp = os.path.join(label_dir, f"tmp_{new_no}")
+        if os.path.isdir(tmp):
+            os.rename(tmp, os.path.join(label_dir, str(new_no)))

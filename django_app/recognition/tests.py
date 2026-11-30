@@ -115,7 +115,7 @@ class RecordingTest(TestCase):
         ), mock.patch.object(storage, "DATA_PATH", self._tmp()):
             response = self.client.post(
                 reverse("api_record"),
-                {"sign": services.SIGN_NAMES[0], "frame": [_upload(_jpeg()) for _ in range(30)]},
+                {"sign": services.sign_names()[0], "frame": [_upload(_jpeg()) for _ in range(30)]},
             )
         data = response.json()
         self.assertTrue(data["saved"], data)
@@ -130,14 +130,14 @@ class RecordingTest(TestCase):
         ), mock.patch.object(storage, "DATA_PATH", self._tmp()):
             response = self.client.post(
                 reverse("api_record"),
-                {"sign": services.SIGN_NAMES[0], "frame": [_upload(_jpeg()) for _ in range(30)]},
+                {"sign": services.sign_names()[0], "frame": [_upload(_jpeg()) for _ in range(30)]},
             )
         data = response.json()
         self.assertFalse(data["saved"])
         self.assertIn("Not saved", data["message"])
 
     def test_recording_without_frames_is_an_error(self):
-        response = self.client.post(reverse("api_record"), {"sign": services.SIGN_NAMES[0]})
+        response = self.client.post(reverse("api_record"), {"sign": services.sign_names()[0]})
         self.assertEqual(response.status_code, 400)
 
     def _tmp(self):

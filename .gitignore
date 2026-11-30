@@ -67,3 +67,6 @@ models/*.tflite
 # Django app: its own database, background job logs
 django_app/db.sqlite3
 django_app/jobs/
+
+# Large datasets (downloaded, not versioned in git; see docs/audit.md)
+datasets/raw/

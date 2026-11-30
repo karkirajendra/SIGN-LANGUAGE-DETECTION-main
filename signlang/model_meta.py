@@ -7,7 +7,13 @@ used for training. Loading checks these against the current config and fails wit
 import json
 import os
 
-from signlang.config import NORMALIZE_LANDMARKS, NUM_FEATURES, USE_FACE_LANDMARKS, sequence_length, signs
+from signlang.config import (
+    NORMALIZE_LANDMARKS,
+    NUM_FEATURES,
+    USE_FACE_LANDMARKS,
+    load_signs,
+    sequence_length,
+)
 
 FORMAT_VERSION = 1
 
@@ -19,7 +25,7 @@ def meta_path(model_path):
 def current_settings():
     return {
         "format_version": FORMAT_VERSION,
-        "signs": [str(s) for s in signs],
+        "signs": load_signs(),
         "sequence_length": int(sequence_length),
         "num_features": int(NUM_FEATURES),
         "use_face_landmarks": bool(USE_FACE_LANDMARKS),

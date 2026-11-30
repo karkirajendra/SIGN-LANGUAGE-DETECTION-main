@@ -3,12 +3,14 @@ import functools
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from recognition import services
 from recognition.models import Job
+from signlang.webapp.data import small_test_warning
 
 
 def staff_required(view):
@@ -50,8 +52,9 @@ def dashboard(request):
             "runs": runs[:8],
             "cv_runs": cv[:8],
             "latest": latest,
-            "latest_matrix": _confusion_rows(latest, services.SIGN_NAMES) if latest else None,
-            "names": services.SIGN_NAMES,
+            "latest_matrix": _confusion_rows(latest, services.sign_names()) if latest else None,
+            "latest_warning": small_test_warning(latest),
+            "names": services.sign_names(),
         },
     )
 
@@ -80,7 +83,7 @@ def api_record(request):
 
 @login_required
 def live(request):
-    return render(request, "recognition/live.html", {"model": services.model_status(), "names": services.SIGN_NAMES})
+    return render(request, "recognition/live.html", {"model": services.model_status(), "names": services.sign_names()})
 
 
 def _session_key(request):
@@ -212,7 +215,7 @@ def add_sign(request):
     except (ValueError, OSError) as err:
         messages.error(request, str(err))
     else:
-        messages.success(request, f"Added '{added}'. Restart the server to start recording it.")
+        messages.success(request, f"Added '{added}'. You can record it now on the Collect page.")
     return redirect("dataset")
 
 
@@ -234,3 +237,67 @@ def golden_ratio(request):
 @login_required
 def settings_page(request):
     return render(request, "recognition/settings.html", {"rows": services.config_rows()})
+
+
+def _int_param(request, name, default=None):
+    value = request.GET.get(name, default)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise Http404(f"Bad {name}.") from None
+
+
+@login_required
+def review(request):
+    names = services.sign_names()
+    sign = request.GET.get("sign") or (names[0] if names else "")
+    if sign not in names:
+        raise Http404("Unknown sign.")
+    rows = services.sign_recordings(sign) if sign else []
+    number = _int_param(request, "seq", rows[0]["number"] if rows else None) if rows else None
+    selected = next((r for r in rows if r["number"] == number), None)
+    frame_count = selected["frames"] if selected else 0
+    frame = _int_param(request, "frame", 1) if selected else 1
+    frame = min(max(frame, 1), max(frame_count, 1))
+    return render(
+        request,
+        "recognition/review.html",
+        {
+            "names": names,
+            "sign": sign,
+            "rows": rows,
+            "selected": selected,
+            "frame": frame,
+            "frame_count": frame_count,
+            "frame_url": f"{reverse('review_frame')}?sign={sign}&seq={number}&frame={frame - 1}" if selected else None,
+            "is_staff": request.user.is_staff,
+        },
+    )
+
+
+@login_required
+@require_GET
+def review_frame(request):
+    sign = request.GET.get("sign", "")
+    number = _int_param(request, "seq")
+    frame = _int_param(request, "frame", 0)
+    try:
+        png = services.recording_frame_png(sign, number, frame)
+    except (ValueError, KeyError, IndexError) as err:
+        raise Http404(str(err)) from None
+    return HttpResponse(png, content_type="image/png")
+
+
+@staff_required
+@require_POST
+def delete_recording(request):
+    sign = request.POST.get("sign", "")
+    try:
+        number = int(request.POST.get("seq", ""))
+        services.delete_recording(sign, number)
+    except (ValueError, KeyError) as err:
+        messages.error(request, f"Could not delete the recording: {err}")
+    else:
+        messages.success(request, f"Deleted recording {number} of '{sign}'.")
+    return redirect(f"{reverse('review')}?sign={sign}")
+

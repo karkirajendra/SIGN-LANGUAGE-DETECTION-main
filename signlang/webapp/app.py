@@ -37,9 +37,9 @@ from signlang.config import (  # noqa: E402  # noqa: E402
     PROJECT_ROOT,
     SWAP_HAND_LABELS,
     USE_FACE_LANDMARKS,
+    load_signs,
     no_sequences,
     sequence_length,
-    signs,
     threshold,
 )
 from signlang.model_meta import require_model  # noqa: E402
@@ -53,7 +53,7 @@ from signlang.webapp.data import (  # noqa: E402
     list_runs,
     matrix_matches,
     min_sequences_per_sign,
-    restart_needed,
+    small_test_warning,
     training_status,
 )
 from signlang.webapp.theme import (  # noqa: E402
@@ -67,7 +67,8 @@ from signlang.webapp.theme import (  # noqa: E402
 )
 
 COLORS = [(245, 117, 16), (117, 245, 16), (16, 117, 245), (245, 16, 117), (16, 245, 245), (200, 200, 40)]
-SIGN_NAMES = [str(s) for s in signs]
+# Read from the config file on every page load, so a sign added on the Dataset page appears at once.
+SIGN_NAMES = load_signs()
 
 
 # ---------------------------------------------------------------- helpers
@@ -165,6 +166,8 @@ def page_dashboard():
             latest = runs[0]
             with st.container(border=True):
                 st.markdown(f"**Run** `{latest['run']}`")
+                if warning := small_test_warning(latest):
+                    st.warning(warning)
                 st.markdown(
                     f"{badge(latest['settings'].get('architecture', ARCHITECTURE), 'info')} "
                     f"{badge(f'{latest['epochs_run']} epochs', 'info')}",
@@ -471,14 +474,14 @@ def page_live():
         return
     try:
         with create_tracker() as tracker:
-            recognizer = Recognizer(model, tracker, signs, threshold)
+            recognizer = Recognizer(model, tracker, SIGN_NAMES, threshold)
             while True:
                 ok, frame = cap.read()
                 if not ok:
                     break
                 image = recognizer.process(mirror_frame(frame))
                 if recognizer.avg is not None:
-                    image = prob_viz(recognizer.avg, signs, image, COLORS)
+                    image = prob_viz(recognizer.avg, SIGN_NAMES, image, COLORS)
                     for i, name in enumerate(SIGN_NAMES):
                         p = float(recognizer.avg[i])
                         bars[i].progress(min(max(p, 0.0), 1.0), text=f"{name}  {p:.0%}")
@@ -495,8 +498,58 @@ def page_live():
         cap.release()
 
 
+def review_recordings():
+    """Check each recording by eye: step through its frames as a skeleton, and delete bad ones."""
+    from signlang.review import render_frame, sequence_bounds
+
+    st.subheader("Review recordings")
+    with st.container(border=True):
+        sign = st.selectbox("Sign", SIGN_NAMES, key="review_sign")
+        numbers = storage.list_sequences(sign)
+        if not numbers:
+            st.caption("No recordings for this sign yet.")
+            return
+        qualities = {n: sequence_quality(storage.load_sequence(sign, n)) for n in numbers}
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Recording": n,
+                        "Frames": qualities[n]["frames"],
+                        "Hands visible": f"{qualities[n]['hand_rate']:.0%}",
+                        "Pose visible": f"{qualities[n]['pose_rate']:.0%}",
+                    }
+                    for n in numbers
+                ]
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+        recording = st.selectbox("Recording", numbers, key=f"review_seq_{sign}")
+        data = storage.load_sequence(sign, recording)
+        frame_no = st.slider("Frame", 1, len(data), 1, key=f"review_frame_{sign}_{recording}") - 1
+        bounds = sequence_bounds(data)
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            picture = render_frame(data[frame_no], bounds)
+            st.image(cv2.cvtColor(picture, cv2.COLOR_BGR2RGB), caption=f"Frame {frame_no + 1} of {len(data)}")
+        with right:
+            st.markdown(describe(qualities[recording], MIN_HAND_RATE))
+            st.caption(
+                "Magenta: pose. Blue: right hand. Green: left hand. Points that were not detected are not drawn."
+            )
+            confirm = st.checkbox(f"Confirm deleting recording {recording} of '{sign}'", key=f"confirm_rec_{sign}")
+            if st.button("Delete this recording", disabled=not confirm, key=f"delete_rec_{sign}_{recording}"):
+                storage.delete_sequence(sign, recording)
+                st.toast(f"Deleted recording {recording} of '{sign}'.")
+                st.rerun()
+
+
 def page_dataset():
     page_header("Dataset", "Stored sequences per sign, and removing a sign's data.")
+    added = st.session_state.pop("flash_sign_added", None)
+    if added:
+        st.success(f"Added '{added}'. You can record it now on the Collect page.")
     counts = storage.count_sequences()
     rows = [{"Sign": s, "Sequences": counts.get(s, 0), "Target": no_sequences} for s in SIGN_NAMES]
     st.altair_chart(
@@ -519,15 +572,16 @@ def page_dataset():
                     st.toast(f"Deleted samples for '{s}'.")
                     st.rerun()
 
+    review_recordings()
+
     st.subheader("Add a sign")
     with st.container(border=True):
         st.markdown(
             "**To add a sign:**\n"
-            "1. Add its name below. It is saved to `configs/default.yaml`.\n"
-            "2. **Restart the app**. The new sign appears after the restart.\n"
-            "3. Record videos for it on the **Collect** page, at least "
+            "1. Add its name below. It is saved to `configs/default.yaml` and appears straight away.\n"
+            "2. Record videos for it on the **Collect** page, at least "
             f"{min_sequences_per_sign(len(SIGN_NAMES) + 1)} for training to work.\n"
-            "4. Train again on the **Train** page. The old model doesn't know the new sign."
+            "3. Train again on the **Train** page. The old model doesn't know the new sign."
         )
         with st.form("add_sign", clear_on_submit=True):
             new_name = st.text_input("New sign name", placeholder="for example: thanks")
@@ -538,7 +592,8 @@ def page_dataset():
             except (ValueError, OSError) as err:
                 st.error(str(err))
             else:
-                st.success(f"Added '{added}'. Stop the app and run `signlang app` again to start using it.")
+                st.session_state["flash_sign_added"] = added
+                st.rerun()
 
 
 def page_settings():
@@ -660,8 +715,6 @@ def render_sidebar():
     with st.sidebar:
         st.markdown('<div class="sl-brand">🤟 Sign Language</div>', unsafe_allow_html=True)
         st.markdown('<div class="sl-brand-sub">MediaPipe + neural network</div>', unsafe_allow_html=True)
-        if restart_needed(SIGN_NAMES):
-            st.warning("The signs in the config changed. Restart the app to apply them.")
         st.divider()
         labels = [f"{icon}  {name}" for name, (_, icon) in PAGES.items()]
         choice = st.radio("Navigate", labels, label_visibility="collapsed")

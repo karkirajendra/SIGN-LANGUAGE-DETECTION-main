@@ -85,7 +85,7 @@ def add_sign_to_text(text, name):
 
 
 def add_sign(name, existing):
-    """Add a sign to the active config file. The app must be restarted before it takes effect."""
+    """Add a sign to the active config file. The web apps read the file again, so it takes effect at once."""
     if os.getenv("SIGNS") is not None:
         raise ValueError("The SIGNS environment variable overrides the config file, so it cannot be changed here.")
     name = validate_sign_name(name, existing)
@@ -122,22 +122,21 @@ def training_status(counts, signs):
     return {"needed": needed, "have": have, "short": short, "ready": not short}
 
 
-def configured_signs():
-    """The sign list in the config file right now (it may differ from the list the app started with)."""
-    with open(CONFIG_FILE, encoding="utf-8") as f:
-        match = _SIGNS_LINE.search(f.read())
-    if not match:
+SMALL_TEST_SET_VIDEOS = 20
+
+
+def small_test_warning(run):
+    """A warning when a run's test set had too few videos for its accuracy to mean much, else None."""
+    counts = (run or {}).get("sequences_per_sign")
+    if not counts:
         return None
-    return yaml.safe_load(match.group(0).split(":", 1)[1].strip())
-
-
-def restart_needed(running_signs):
-    """True when the config file lists different signs from the ones this server loaded."""
-    try:
-        configured = configured_signs()
-    except OSError:
-        return False
-    return configured is not None and list(configured) != list(running_signs)
+    videos = math.ceil(TEST_SIZE * sum(counts.values()))
+    if videos >= SMALL_TEST_SET_VIDEOS:
+        return None
+    return (
+        f"This run's test set had only about {videos} videos, so its accuracy is a rough guide. "
+        "Record more videos for a reliable score."
+    )
 
 
 def matrix_matches(matrix, names):

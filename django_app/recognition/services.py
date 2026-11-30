@@ -31,9 +31,9 @@ from signlang.config import (
     PROJECT_ROOT,
     SWAP_HAND_LABELS,
     USE_FACE_LANDMARKS,
+    load_signs,
     no_sequences,
     sequence_length,
-    signs,
     threshold,
 )
 from signlang.data_utils import _resample
@@ -46,13 +46,18 @@ from signlang.webapp.data import (
     list_cv_results,
     list_runs,
     min_sequences_per_sign,
-    restart_needed,
     training_status,
 )
 from signlang.webapp.data import add_sign as add_sign_to_config
 
 JOBS_DIR = Path(django_settings.BASE_DIR) / "jobs"
-SIGN_NAMES = [str(s) for s in signs]
+
+
+def sign_names():
+    """The current sign list, read from the config file on each call (so new signs appear at once)."""
+    return load_signs()
+
+
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 # One face model shared by all requests. MediaPipe's landmarker is not safe to call from several threads at once.
@@ -62,27 +67,22 @@ _face_cache = {}
 
 def training_readiness():
     """Per-sign video counts and whether training can run now."""
-    status = training_status(storage.count_sequences(), SIGN_NAMES)
+    status = training_status(storage.count_sequences(), sign_names())
     status["rows"] = [
         {"sign": s, "videos": status["have"][s], "short": max(0, status["needed"] - status["have"][s])}
-        for s in SIGN_NAMES
+        for s in sign_names()
     ]
     return status
 
 
 def min_videos_after_adding_sign():
     """Videos per sign needed once one more sign has been added."""
-    return min_sequences_per_sign(len(SIGN_NAMES) + 1)
-
-
-def restart_pending():
-    """True when the config lists different signs from the ones this server loaded."""
-    return restart_needed(SIGN_NAMES)
+    return min_sequences_per_sign(len(sign_names()) + 1)
 
 
 def add_sign(name):
-    """Add a sign to the config file. The server must be restarted before the new sign is used."""
-    return add_sign_to_config(name, SIGN_NAMES)
+    """Add a sign to the config file. The sign is usable at once: the web apps read the config again."""
+    return add_sign_to_config(name, sign_names())
 
 
 def golden_ratio_for_photo(blob):
@@ -121,7 +121,7 @@ def golden_ratio_for_photo(blob):
 
 def sign_counts():
     counts = storage.count_sequences()
-    return [{"sign": s, "count": counts.get(s, 0), "target": no_sequences} for s in SIGN_NAMES]
+    return [{"sign": s, "count": counts.get(s, 0), "target": no_sequences} for s in sign_names()]
 
 
 def total_sequences():
@@ -142,14 +142,14 @@ def cv_runs():
 
 
 def delete_sign(sign):
-    if sign not in SIGN_NAMES:
+    if sign not in sign_names():
         raise ValueError(f"Unknown sign: {sign}")
     delete_sign_samples(sign)
 
 
 def config_rows():
     return [
-        ("Signs", ", ".join(SIGN_NAMES)),
+        ("Signs", ", ".join(sign_names())),
         ("Videos per sign", no_sequences),
         ("Frames per video", sequence_length),
         ("Features per frame", NUM_FEATURES),
@@ -198,7 +198,7 @@ def save_recording(sign, features):
 
     Returns a dict with 'saved', 'message' and the quality numbers. Low-quality recordings are not saved.
     """
-    if sign not in SIGN_NAMES:
+    if sign not in sign_names():
         raise ValueError(f"Unknown sign: {sign}")
     features = np.asarray(features, dtype=np.float32)
     if len(features) < 2:
@@ -251,7 +251,7 @@ class LiveSession:
         from signlang.live import Recognizer
 
         self.tracker = _tracker()
-        self.recognizer = Recognizer(model, self.tracker, signs, threshold)
+        self.recognizer = Recognizer(model, self.tracker, sign_names(), threshold)
         self.lock = threading.Lock()
         self.last_used = time.monotonic()
 
@@ -270,7 +270,7 @@ class LiveSession:
         rec = self.recognizer
         return {
             "sentence": list(rec.sentence),
-            "signs": SIGN_NAMES,
+            "signs": sign_names(),
             "probabilities": None if rec.avg is None else [float(p) for p in rec.avg],
             "hands": bool(rec.hands_ok),
         }
@@ -360,3 +360,50 @@ def read_log(job, lines=200):
             return "".join(f.readlines()[-lines:])
     except FileNotFoundError:
         return ""
+
+
+# ---------------------------------------------------------------- recording review
+
+
+def _checked_sign(sign):
+    if sign not in sign_names():
+        raise ValueError(f"Unknown sign: {sign}")
+    return sign
+
+
+def sign_recordings(sign):
+    """One row per stored recording of a sign, with how well the hands and pose were seen."""
+    from signlang.quality import sequence_quality
+
+    rows = []
+    for number in storage.list_sequences(_checked_sign(sign)):
+        quality = sequence_quality(storage.load_sequence(sign, number))
+        rows.append(
+            {
+                "number": number,
+                "frames": quality["frames"],
+                "hands": round(quality["hand_rate"] * 100),
+                "pose": round(quality["pose_rate"] * 100),
+                "low_hands": quality["hand_rate"] < MIN_HAND_RATE,
+            }
+        )
+    return rows
+
+
+def recording_frame_png(sign, number, frame_no):
+    """PNG picture of one frame of one recording. frame_no is 0-based. Raises IndexError if out of range."""
+    from signlang.review import render_frame, sequence_bounds
+
+    data = storage.load_sequence(_checked_sign(sign), number)
+    if not 0 <= frame_no < len(data):
+        raise IndexError("Frame number out of range.")
+    picture = render_frame(data[frame_no], sequence_bounds(data))
+    ok, buf = cv2.imencode(".png", picture)
+    if not ok:
+        raise ValueError("Could not draw this frame.")
+    return buf.tobytes()
+
+
+def delete_recording(sign, number):
+    """Delete one recording. Other recordings of the sign are renumbered so training still sees them."""
+    storage.delete_sequence(_checked_sign(sign), number)

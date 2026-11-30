@@ -18,8 +18,13 @@ PROJECT_ROOT = BASE_DIR.parent  # the folder that contains the signlang package
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-SECRET_KEY = os.getenv("SIGNLANG_DJANGO_SECRET", "dev-only-change-this-before-sharing")
 DEBUG = os.getenv("SIGNLANG_DJANGO_DEBUG", "1") == "1"
+SECRET_KEY = os.getenv("SIGNLANG_DJANGO_SECRET", "")
+if not SECRET_KEY:
+    if not DEBUG:
+        # Refuse to start in production with the placeholder key: anyone could forge login sessions.
+        raise RuntimeError("Set SIGNLANG_DJANGO_SECRET to a long random value when SIGNLANG_DJANGO_DEBUG=0.")
+    SECRET_KEY = "dev-only-change-this-before-sharing"  # development only
 ALLOWED_HOSTS = [h.strip() for h in os.getenv("SIGNLANG_DJANGO_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
 INSTALLED_APPS = [
@@ -54,7 +59,6 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
-                "recognition.context_processors.restart_notice",
             ],
         },
     },

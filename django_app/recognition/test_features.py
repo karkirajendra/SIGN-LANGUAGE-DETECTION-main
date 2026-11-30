@@ -109,16 +109,48 @@ class TrainingReadinessTest(TestCase):
     def test_start_is_refused_when_videos_are_short(self):
         self.client.force_login(self.staff)
         short = {"ready": False, "needed": 9, "short": ["thanks"], "rows": [], "have": {}}
-        with mock.patch.object(services, "training_readiness", return_value=short), mock.patch.object(
-            services, "start_job"
-        ) as start:
+        with (
+            mock.patch.object(services, "training_readiness", return_value=short),
+            mock.patch.object(services, "start_job") as start,
+        ):
             response = self.client.post(reverse("start_job", args=["train"]))
         self.assertEqual(response.status_code, 409)
         self.assertContains(response, "Each sign needs at least 9 videos", status_code=409)
         start.assert_not_called()
 
-    def test_restart_notice_shows_when_config_changed(self):
+    def test_new_sign_appears_without_restart(self):
+        import os
+        import tempfile
+        from pathlib import Path
+
+        import signlang.config as config
+
         self.client.force_login(self.staff)
-        with mock.patch.object(services, "restart_pending", return_value=True):
-            response = self.client.get(reverse("dataset"))
-        self.assertContains(response, "Restart the server to apply them.")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            os.environ.pop("SIGNS", None)
+            path = Path(tmp) / "config.yaml"
+            path.write_text('signs: ["please", "yes", "hello"]\n', encoding="utf-8")
+            with mock.patch.object(config, "CONFIG_FILE", str(path)):
+                self.assertEqual(services.sign_names(), ["please", "yes", "hello"])
+                response = self.client.get(reverse("dataset"))
+        self.assertContains(response, "<strong>hello</strong>")
+
+
+class ProductionSecretTest(TestCase):
+    def test_settings_refuse_placeholder_secret_when_debug_is_off(self):
+        import os
+        import subprocess
+        import sys
+
+        django_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {**os.environ, "SIGNLANG_DJANGO_DEBUG": "0"}
+        env.pop("SIGNLANG_DJANGO_SECRET", None)
+        result = subprocess.run(
+            [sys.executable, "-c", "import signdjango.settings"],
+            cwd=django_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SIGNLANG_DJANGO_SECRET", result.stderr)

@@ -1,0 +1,68 @@
+{% extends "recognition/base.html" %}
+{% block title %}Review recordings{% endblock %}
+{% block content %}
+<h1>Review recordings</h1>
+<p class="subtitle">Check each recording as a skeleton picture. Delete recordings that are not clear. Recordings are landmark sequences, not video files.</p>
+
+<div class="card">
+  <form method="get" action="{% url 'review' %}">
+    <div class="field">
+      <label for="sign">Sign</label>
+      <select id="sign" name="sign" onchange="this.form.submit()">
+        {% for name in names %}<option value="{{ name }}" {% if name == sign %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    <noscript><button class="btn secondary" type="submit">Show</button></noscript>
+  </form>
+</div>
+
+{% if rows %}
+<h2>Recordings of {{ sign }}</h2>
+<div class="card"><table>
+  <tr><th>Recording</th><th class="num">Frames</th><th class="num">Hands visible</th><th class="num">Pose visible</th><th></th></tr>
+  {% for row in rows %}
+  <tr>
+    <td>{% if selected and row.number == selected.number %}<strong>{{ row.number }}</strong>{% else %}<a href="{% url 'review' %}?sign={{ sign }}&seq={{ row.number }}">{{ row.number }}</a>{% endif %}</td>
+    <td class="num">{{ row.frames }}</td>
+    <td class="num">{{ row.hands }}%</td>
+    <td class="num">{{ row.pose }}%</td>
+    <td>{% if row.low_hands %}<span class="badge warn">Hands rarely visible</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<div class="card"><p class="muted">No recordings for this sign yet. Record some on the Collect page.</p></div>
+{% endif %}
+
+{% if selected %}
+<h2>Recording {{ selected.number }}</h2>
+<div class="grid cols-2">
+  <div class="card">
+    <img src="{{ frame_url }}" alt="Frame {{ frame }} of recording {{ selected.number }}" style="width:100%;border-radius:10px;background:#000">
+    <form method="get" action="{% url 'review' %}" style="margin-top:0.8rem">
+      <input type="hidden" name="sign" value="{{ sign }}">
+      <input type="hidden" name="seq" value="{{ selected.number }}">
+      <label for="frame">Frame (1 to {{ frame_count }})</label>
+      <input type="number" id="frame" name="frame" value="{{ frame }}" min="1" max="{{ frame_count }}">
+      <button class="btn secondary" type="submit" style="margin-top:0.5rem">Show frame</button>
+    </form>
+    <p class="muted">Magenta: pose. Blue: right hand. Green: left hand. Points that were not detected are not drawn.</p>
+  </div>
+  <div class="card">
+    <p>Hands visible in <strong>{{ selected.hands }}%</strong> of frames, pose in <strong>{{ selected.pose }}%</strong>.</p>
+    {% if selected.low_hands %}<div class="flash warn">Hands were rarely visible. Re-record this video if the sign was not clear.</div>{% endif %}
+    {% if is_staff %}
+    <form method="post" action="{% url 'delete_recording' %}" onsubmit="return confirm('Delete recording {{ selected.number }} of {{ sign }}? This cannot be undone.');">
+      {% csrf_token %}
+      <input type="hidden" name="sign" value="{{ sign }}">
+      <input type="hidden" name="seq" value="{{ selected.number }}">
+      <button class="btn danger" type="submit">Delete this recording</button>
+    </form>
+    <p class="muted">Later recordings are renumbered to fill the gap, so training still sees them all.</p>
+    {% else %}
+    <p class="muted">Only staff accounts can delete recordings.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

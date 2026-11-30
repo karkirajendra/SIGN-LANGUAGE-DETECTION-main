@@ -87,9 +87,22 @@ def test_training_status_lists_short_signs():
     assert ready["ready"] is True
 
 
-def test_restart_needed_when_config_differs(tmp_path, monkeypatch):
-    config = tmp_path / "config.yaml"
-    config.write_text(CONFIG_TEXT, encoding="utf-8")
-    monkeypatch.setattr(data, "CONFIG_FILE", str(config))
-    assert data.restart_needed(["please", "yes"]) is False
-    assert data.restart_needed(["please", "yes", "thanks"]) is True
+def test_load_signs_sees_a_new_sign_without_restart(tmp_path, monkeypatch):
+    import signlang.config as config
+
+    path = tmp_path / "config.yaml"
+    path.write_text(CONFIG_TEXT, encoding="utf-8")
+    monkeypatch.setattr(config, "CONFIG_FILE", str(path))
+    monkeypatch.setattr(data, "CONFIG_FILE", str(path))  # add_sign uses its own copy of this name
+    monkeypatch.delenv("SIGNS", raising=False)
+    assert config.load_signs() == ["please", "yes"]
+    data.add_sign("thanks", ["please", "yes"])  # writes to the same file
+    assert config.load_signs() == ["please", "yes", "thanks"]
+
+
+def test_small_test_set_is_flagged():
+    small = {"sequences_per_sign": {"please": 11, "yes": 5}}  # 16 videos -> about 3 in the test set
+    assert "rough guide" in data.small_test_warning(small)
+    large = {"sequences_per_sign": {"please": 100, "yes": 100}}  # 30 test videos
+    assert data.small_test_warning(large) is None
+    assert data.small_test_warning(None) is None

@@ -29,7 +29,6 @@
 </header>
 {% endif %}
 <main>
-  {% if restart_pending %}<div class="flash warn">The signs in configs/default.yaml changed. Restart the server to apply them.</div>{% endif %}
   {% if messages %}{% for message in messages %}<div class="flash {{ message.tags }}">{{ message }}</div>{% endfor %}{% endif %}
   {% block content %}{% endblock %}
 </main>
