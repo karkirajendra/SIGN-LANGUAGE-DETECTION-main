@@ -204,3 +204,23 @@ pip install pre-commit && pre-commit install
 - Compare settings with `signlang cv` on your own data. Try `use_face_landmarks`, and `architecture: conv_gru` versus `lstm`, and keep whichever scores better.
 - If predictions flicker, raise `smoothing_window` or `threshold`.
 - Use `signlang evaluate` (per-sign report and confusion matrix) to find signs that get confused with each other.
+
+## Django version of the web app
+
+`django_app/` is a second web interface built with Django. It uses the same `signlang` package, settings and data as the Streamlit app, and it adds user accounts. Collect and Live use the browser's camera, so the browser sends frames to the server.
+
+```bash
+pip install -e ".[django]"
+cd django_app
+../venv/bin/python manage.py migrate
+../venv/bin/python manage.py createsuperuser     # the first account; staff accounts can train and delete data
+../venv/bin/python manage.py runserver           # open http://127.0.0.1:8000
+```
+
+- Use `localhost` (or HTTPS) so the browser allows the camera.
+- Only staff accounts can start training, cross-validation or delete data.
+- Training and other jobs run in the background; their logs are on the job page.
+- Before sharing the app, set `SIGNLANG_DJANGO_SECRET` to a long random value, set `SIGNLANG_DJANGO_DEBUG=0`, and set `SIGNLANG_DJANGO_HOSTS` to your host name. Django's development server does not serve static files when debug is off, so a real deployment needs a static-file server (for example WhiteNoise or nginx).
+- Live recognition keeps one session per browser in memory, so run one server process.
+
+Tests: `cd django_app && ../venv/bin/python manage.py test recognition`

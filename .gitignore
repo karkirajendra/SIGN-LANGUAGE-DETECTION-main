@@ -63,3 +63,7 @@ configs/*.local.yaml
 data/
 models/*.keras
 models/*.tflite
+
+# Django app: its own database, background job logs
+django_app/db.sqlite3
+django_app/jobs/

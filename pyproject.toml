@@ -24,6 +24,7 @@ dependencies = [
 postgres = ["psycopg2-binary==2.9.10"]
 mysql = ["pymysql==1.1.1"]
 app = ["streamlit==1.39.0", "pyarrow==16.1.0", "pandas==2.2.2"]  # pyarrow/pandas must support NumPy 1.x
+django = ["django==5.1.4"]  # the Django version of the web app (django_app/)
 dev = ["pytest==8.3.3", "ruff==0.6.9"]
 
 [project.scripts]
