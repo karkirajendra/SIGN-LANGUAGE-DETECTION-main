@@ -1,0 +1,42 @@
+{% extends "recognition/base.html" %}
+{% load static %}
+{% block title %}Collect{% endblock %}
+{% block content %}
+<h1>Collect</h1>
+<p class="subtitle">Sign once, two seconds long. The browser sends the frames to the server, which checks that hands were visible and saves the video. Use <strong>localhost</strong> or HTTPS so the browser allows the camera.</p>
+
+<div class="grid cols-2">
+  <div class="card">
+    <form id="collect-form" onsubmit="return false;">
+      {% csrf_token %}
+      <div class="field">
+        <label for="sign">Sign</label>
+        <select id="sign" name="sign">
+          {% for row in counts %}<option value="{{ row.sign }}">{{ row.sign }} ({{ row.count }} of {{ row.target }})</option>{% endfor %}
+        </select>
+      </div>
+      <button id="record" class="btn" type="button" style="width:100%">Record one sign</button>
+    </form>
+    <p id="status" class="muted" style="margin-top:1rem;min-height:1.5rem;"></p>
+    <div id="result" class="flash hidden"></div>
+  </div>
+  <div class="camera">
+    <video id="preview" autoplay muted playsinline></video>
+    <div id="overlay" class="overlay"></div>
+  </div>
+</div>
+
+<h2>Progress</h2>
+<div class="card">
+  <table>
+    <tr><th>Sign</th><th class="num">Videos</th><th class="num">Target</th><th>Progress</th></tr>
+    {% for row in counts %}
+    <tr><td>{{ row.sign }}</td><td class="num">{{ row.count }}</td><td class="num">{{ row.target }}</td>
+      <td style="width:40%"><div class="bar"><span style="width:{% widthratio row.count row.target 100 %}%"></span></div></td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'recognition/collect.js' %}" data-url="{% url 'api_record' %}"></script>
+{% endblock %}

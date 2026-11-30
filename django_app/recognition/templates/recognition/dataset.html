@@ -1,0 +1,29 @@
+{% extends "recognition/base.html" %}
+{% block title %}Dataset{% endblock %}
+{% block content %}
+<h1>Dataset</h1>
+<p class="subtitle">Videos stored for each sign.</p>
+<div class="card">
+  <table>
+    <tr><th>Sign</th><th class="num">Videos</th><th class="num">Target</th><th>Progress</th>{% if is_staff %}<th></th>{% endif %}</tr>
+    {% for row in counts %}
+    <tr>
+      <td><strong>{{ row.sign }}</strong></td>
+      <td class="num">{{ row.count }}</td>
+      <td class="num">{{ row.target }}</td>
+      <td style="width:35%"><div class="bar"><span style="width:{% widthratio row.count row.target 100 %}%"></span></div></td>
+      {% if is_staff %}
+      <td>
+        <form method="post" action="{% url 'delete_sign' %}" onsubmit="return confirm('Delete all videos for {{ row.sign }}? This cannot be undone.');">
+          {% csrf_token %}
+          <input type="hidden" name="sign" value="{{ row.sign }}">
+          <input type="hidden" name="confirm" value="yes">
+          <button class="btn danger" type="submit" {% if row.count == 0 %}disabled{% endif %}>Delete</button>
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

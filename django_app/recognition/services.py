@@ -1,0 +1,291 @@
+"""Bridge between the Django views and the signlang package.
+
+Everything the Streamlit app does (data, runs, recording, live recognition, jobs) goes through here,
+so the views stay thin and the logic can be tested without a browser.
+"""
+
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+from django.conf import settings as django_settings
+from django.db import connection
+from django.utils import timezone
+
+from signlang import storage
+from signlang.config import (
+    ARCHITECTURE,
+    CV_FOLDS,
+    DATA_PATH,
+    MIN_HAND_RATE,
+    MODEL_NAME,
+    NORMALIZE_LANDMARKS,
+    NUM_FEATURES,
+    PROJECT_ROOT,
+    SWAP_HAND_LABELS,
+    USE_FACE_LANDMARKS,
+    MIRROR_CAMERA,
+    no_sequences,
+    sequence_length,
+    signs,
+    threshold,
+)
+from signlang.data_utils import _resample
+from signlang.model_meta import check_meta, require_model
+from signlang.model_utils import check_model_input
+from signlang.quality import describe, sequence_quality
+from signlang.webapp.data import active_model_info, delete_sign_samples, list_cv_results, list_runs
+
+JOBS_DIR = Path(django_settings.BASE_DIR) / "jobs"
+SIGN_NAMES = [str(s) for s in signs]
+
+
+# ---------------------------------------------------------------- data and results
+
+
+def sign_counts():
+    counts = storage.count_sequences()
+    return [{"sign": s, "count": counts.get(s, 0), "target": no_sequences} for s in SIGN_NAMES]
+
+
+def total_sequences():
+    return sum(storage.count_sequences().values())
+
+
+def model_status():
+    info = active_model_info()
+    return {"ready": info["exists"] and info["has_meta"], "path": os.path.relpath(MODEL_NAME, PROJECT_ROOT)}
+
+
+def training_runs():
+    return list_runs()
+
+
+def cv_runs():
+    return list_cv_results()
+
+
+def delete_sign(sign):
+    if sign not in SIGN_NAMES:
+        raise ValueError(f"Unknown sign: {sign}")
+    delete_sign_samples(sign)
+
+
+def config_rows():
+    return [
+        ("Signs", ", ".join(SIGN_NAMES)),
+        ("Videos per sign", no_sequences),
+        ("Frames per video", sequence_length),
+        ("Features per frame", NUM_FEATURES),
+        ("Architecture", ARCHITECTURE),
+        ("Face landmarks", "on" if USE_FACE_LANDMARKS else "off"),
+        ("Normalised coordinates", "on" if NORMALIZE_LANDMARKS else "off"),
+        ("Mirror camera", "on" if MIRROR_CAMERA else "off"),
+        ("Swap hand labels", "on" if SWAP_HAND_LABELS else "off"),
+        ("Minimum hand visibility", f"{MIN_HAND_RATE:.0%}"),
+        ("Prediction threshold", f"{threshold:.2f}"),
+        ("Cross-validation folds", CV_FOLDS),
+        ("Data folder", os.path.relpath(DATA_PATH, PROJECT_ROOT)),
+        ("Active model", os.path.relpath(MODEL_NAME, PROJECT_ROOT)),
+        ("Storage", "database" if storage.using_database() else "files"),
+    ]
+
+
+# ---------------------------------------------------------------- recording from the browser
+
+
+def _tracker():
+    from signlang.mediapipe_utils import create_tracker
+
+    return create_tracker()
+
+
+def features_from_jpegs(blobs):
+    """Turn a list of JPEG frames (bytes) into a (frames, features) array, as the webcam path does."""
+    from signlang.mediapipe_utils import extractk, mediapipe_detection, mirror_frame
+
+    rows = []
+    with _tracker() as tracker:
+        for blob in blobs:
+            frame = cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                continue
+            _, results = mediapipe_detection(mirror_frame(frame), tracker)
+            rows.append(extractk(results))
+    if not rows:
+        return np.zeros((0, NUM_FEATURES), dtype=np.float32)
+    return np.array(rows, dtype=np.float32)
+
+
+def save_recording(sign, features):
+    """Save one recorded sign. The recording is stretched to sequence_length frames and checked for hands.
+
+    Returns a dict with 'saved', 'message' and the quality numbers. Low-quality recordings are not saved.
+    """
+    if sign not in SIGN_NAMES:
+        raise ValueError(f"Unknown sign: {sign}")
+    features = np.asarray(features, dtype=np.float32)
+    if len(features) < 2:
+        return {"saved": False, "message": "The recording was too short. Try again and sign for longer."}
+    if len(features) != sequence_length:
+        features = _resample(features, sequence_length)
+    quality = sequence_quality(features)
+    if quality["hand_rate"] < MIN_HAND_RATE:
+        return {
+            "saved": False,
+            "message": "Not saved: " + describe(quality, MIN_HAND_RATE),
+            "quality": quality,
+        }
+    number = storage.count_sequences().get(sign, 0)
+    storage.save_sequence(sign, number, features)
+    return {
+        "saved": True,
+        "message": f"Saved video {number + 1} for '{sign}'. " + describe(quality, MIN_HAND_RATE),
+        "quality": quality,
+        "total": number + 1,
+    }
+
+
+# ---------------------------------------------------------------- live recognition
+
+
+_model_cache = {"key": None, "model": None}
+_model_lock = threading.Lock()
+
+
+def load_active_model():
+    """Load the active model once; reload it if the file changes."""
+    from tensorflow.keras.models import load_model
+
+    require_model(MODEL_NAME)
+    key = os.path.getmtime(MODEL_NAME)
+    with _model_lock:
+        if _model_cache["key"] != key:
+            model = load_model(MODEL_NAME)
+            check_model_input(model, sequence_length, NUM_FEATURES)
+            check_meta(MODEL_NAME)
+            _model_cache.update(key=key, model=model)
+        return _model_cache["model"]
+
+
+class LiveSession:
+    """One browser's live recognition: its own tracker and recent-frame window."""
+
+    def __init__(self, model):
+        from signlang.live import Recognizer
+
+        self.tracker = _tracker()
+        self.recognizer = Recognizer(model, self.tracker, signs, threshold)
+        self.lock = threading.Lock()
+        self.last_used = time.monotonic()
+
+    def process(self, blob):
+        from signlang.mediapipe_utils import mirror_frame
+
+        frame = cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return self.state()
+        with self.lock:
+            self.last_used = time.monotonic()
+            self.recognizer.process(mirror_frame(frame))
+            return self.state()
+
+    def state(self):
+        rec = self.recognizer
+        return {
+            "sentence": list(rec.sentence),
+            "signs": SIGN_NAMES,
+            "probabilities": None if rec.avg is None else [float(p) for p in rec.avg],
+            "hands": bool(rec.hands_ok),
+        }
+
+    def close(self):
+        self.tracker.close()
+
+
+_sessions = {}
+_sessions_lock = threading.Lock()
+SESSION_IDLE_SECONDS = 120
+
+
+def live_session(key):
+    """Return the live session for this browser, creating it on first use and dropping idle ones."""
+    model = load_active_model()
+    with _sessions_lock:
+        now = time.monotonic()
+        for other_key, session in list(_sessions.items()):
+            if now - session.last_used > SESSION_IDLE_SECONDS:
+                session.close()
+                del _sessions[other_key]
+        if key not in _sessions:
+            _sessions[key] = LiveSession(model)
+        return _sessions[key]
+
+
+def end_live_session(key):
+    with _sessions_lock:
+        session = _sessions.pop(key, None)
+    if session is not None:
+        session.close()
+
+
+# ---------------------------------------------------------------- background jobs
+
+
+def running_job():
+    from recognition.models import Job
+
+    return Job.objects.filter(status="running").first()
+
+
+def start_job(kind, args, user=None):
+    """Start a signlang command in the background. Only one job runs at a time."""
+    from recognition.models import Job
+
+    if running_job() is not None:
+        raise RuntimeError("Another job is still running. Wait for it to finish, then start this one.")
+    JOBS_DIR.mkdir(exist_ok=True)
+    job = Job.objects.create(kind=kind, command="signlang " + " ".join(args), requested_by=user)
+    job.log_path = str(JOBS_DIR / f"job-{job.pk}.log")
+    job.save(update_fields=["log_path"])
+    threading.Thread(target=_run_job, args=(job.pk, args), daemon=True).start()
+    return job
+
+
+def _run_job(job_id, args):
+    from recognition.models import Job
+
+    job = Job.objects.get(pk=job_id)
+    try:
+        with open(job.log_path, "w", encoding="utf-8") as log:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "signlang", *args],
+                cwd=PROJECT_ROOT,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=os.environ.copy(),
+            )
+            code = proc.wait()
+        job.status = "finished" if code == 0 else "failed"
+        job.exit_code = code
+    except Exception as err:  # keep the job record honest if something goes wrong before the command runs
+        with open(job.log_path, "a", encoding="utf-8") as log:
+            log.write(f"\nCould not run the command: {err}\n")
+        job.status = "failed"
+        job.exit_code = -1
+    job.finished_at = timezone.now()
+    job.save()
+    connection.close()
+
+
+def read_log(job, lines=200):
+    try:
+        with open(job.log_path, encoding="utf-8", errors="replace") as f:
+            return "".join(f.readlines()[-lines:])
+    except FileNotFoundError:
+        return ""
