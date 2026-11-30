@@ -46,8 +46,16 @@ def _setting(key, cast=lambda v: v):
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 # Data and output paths
-DATA_PATH = os.path.join(PROJECT_ROOT, "MP_Data")
-MODEL_NAME = os.path.join(PROJECT_ROOT, "sign1.keras")  # active model used by live and evaluate
+
+
+def _project_path(value):
+    """Relative paths are taken from the project root; absolute paths are used as they are."""
+    return value if os.path.isabs(value) else os.path.join(PROJECT_ROOT, value)
+
+
+# One folder of recorded data and one model file per language or sign set (see configs/).
+DATA_PATH = _project_path(_setting("data_path", str))
+MODEL_NAME = _project_path(_setting("model_path", str))  # active model used by live and evaluate
 LOG_DIR = os.path.join(PROJECT_ROOT, "Logs")  # TensorBoard logs
 LOGS_DIR = os.path.join(PROJECT_ROOT, "logs")  # text logs, one file per command
 RUNS_DIR = os.path.join(PROJECT_ROOT, "runs")  # one folder per training run

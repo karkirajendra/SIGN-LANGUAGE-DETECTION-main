@@ -22,15 +22,17 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from signlang import storage  # noqa: E402
-from signlang.config import (  # noqa: E402
+from signlang.config import (  # noqa: E402  # noqa: E402
     ARCHITECTURE,
     COUNTDOWN_SECONDS,
     CV_FOLDS,
+    DATA_PATH,
     EPOCHS,
     MIRROR_CAMERA,
     MODEL_NAME,
     NORMALIZE_LANDMARKS,
     NUM_FEATURES,
+    PROJECT_ROOT,
     SWAP_HAND_LABELS,
     USE_FACE_LANDMARKS,
     no_sequences,
@@ -284,7 +286,11 @@ def page_collect():
                     done += 1
                     progress.progress(min(done / total_frames, 1.0), text=f"{done} of {total_frames} frames")
                 storage.save_sequence(sign, existing + i, np.stack(frames))
-        status.success(f"Saved {int(count)} video(s) for '{sign}'.")
+        total_now = storage.count_sequences().get(sign, 0)
+        where = "database" if storage.using_database() else f"MP_Data/{sign}/"
+        status.success(
+            f"Saved {int(count)} video(s) for '{sign}'. You now have {total_now} of {no_sequences} " f"({where})."
+        )
     finally:
         cap.release()
 
@@ -490,7 +496,8 @@ def page_settings():
             "Normalised coordinates": "on" if NORMALIZE_LANDMARKS else "off",
             "Features per frame": NUM_FEATURES,
             "Architecture": ARCHITECTURE,
-            "Active model": os.path.basename(MODEL_NAME),
+            "Data folder": os.path.relpath(DATA_PATH, PROJECT_ROOT),
+            "Active model": os.path.relpath(MODEL_NAME, PROJECT_ROOT),
         },
         "Recognition and storage": {
             "Prediction threshold": f"{threshold:.2f}",

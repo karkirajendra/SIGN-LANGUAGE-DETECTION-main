@@ -58,3 +58,8 @@ MP_Data/
 runs/
 logs/
 configs/*.local.yaml
+
+# Per-language recordings and models (see configs/language_template.yaml)
+data/
+models/*.keras
+models/*.tflite

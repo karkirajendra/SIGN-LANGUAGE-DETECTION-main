@@ -3,6 +3,10 @@
 # Any setting can also be overridden with an environment variable of the same name in upper case,
 # e.g. USE_FACE_LANDMARKS=1. The database URL is read from DATABASE_URL only (never stored in a file).
 
+# Data and model locations (relative to the project root). Give each language its own pair.
+data_path: MP_Data            # recorded videos, one folder per sign
+model_path: sign1.keras       # trained model used by live and evaluate
+
 # Signs to recognize (order matters: it defines the model's output classes)
 signs: ["please", "yes"]   # quote names: unquoted yes/no/on/off become booleans in YAML
 

@@ -42,6 +42,10 @@ log = logging.getLogger("train")
 
 
 def main():
+    # Check the data before creating a run folder, so a failed check leaves nothing behind.
+    label_map = create_label_map(signs)
+    sequences, labels = load_sequences(signs, no_sequences, sequence_length, label_map)
+
     run_dir = new_run_dir()
     setup_logging("train", log_file=os.path.join(run_dir, "train.log"))
     log.info("Run folder: %s (architecture: %s)", run_dir, ARCHITECTURE)
@@ -50,8 +54,6 @@ def main():
         tf.keras.mixed_precision.set_global_policy("mixed_float16")
         log.info("GPU found: mixed precision enabled")
 
-    label_map = create_label_map(signs)
-    sequences, labels = load_sequences(signs, no_sequences, sequence_length, label_map)
     log.info("sequences: %s, labels: %s", sequences.shape, labels.shape)
 
     X_train, X_test, y_train, y_test = prepare_data(sequences, labels, test_size=TEST_SIZE)

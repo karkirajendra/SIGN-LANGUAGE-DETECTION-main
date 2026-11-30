@@ -33,7 +33,11 @@ def _run_app():
     import sys
 
     app_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp", "app.py")
-    return subprocess.call([sys.executable, "-m", "streamlit", "run", app_file], env=os.environ.copy())
+    try:
+        return subprocess.call([sys.executable, "-m", "streamlit", "run", app_file], env=os.environ.copy())
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 130
 
 
 def build_parser():
@@ -53,7 +57,14 @@ def main(argv=None):
     import sys
 
     sys.argv = [f"signlang {args.command}", *extra]
-    module.main()
+    try:
+        module.main()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 130
+    except RuntimeError as err:  # data or setup problems: say what to do, without a traceback
+        raise SystemExit(f"Error: {err}") from err
+    return 0
 
 
 if __name__ == "__main__":
