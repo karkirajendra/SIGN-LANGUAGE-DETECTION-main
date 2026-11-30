@@ -2,15 +2,15 @@
 
 Run from the project root:  python -m pytest -q
 """
+
 import numpy as np
 import pytest
-from types import SimpleNamespace
 
-from src import storage
-from src.config import NUM_FEATURES
-from src.data_utils import augment, prepare_data
-from src.mediapipe_utils import FrameResult, extractk
-from src.visualization import prob_viz
+from signlang import storage
+from signlang.config import NUM_FEATURES
+from signlang.data_utils import augment, prepare_data
+from signlang.mediapipe_utils import FrameResult, extractk
+from signlang.visualization import prob_viz
 
 
 def _fake_frame():
@@ -22,7 +22,10 @@ def _fake_frame():
     )
 
 
-def test_extractk_length_and_order():
+def test_extractk_length_and_order(monkeypatch):
+    from signlang import mediapipe_utils
+
+    monkeypatch.setattr(mediapipe_utils, "NORMALIZE_LANDMARKS", False)  # checks the raw layout
     frame = _fake_frame()
     vec = extractk(frame)
     assert vec.shape == (NUM_FEATURES,)
@@ -46,7 +49,7 @@ def test_file_storage_round_trip(tmp_path, monkeypatch):
     for i in range(2):
         storage.save_sequence("yes", i, seqs[i])
     got = storage.fetch_sequences(["yes"], no_sequences=2, sequence_length=3)["yes"]
-    assert np.allclose(np.stack(got), seqs)
+    assert np.allclose(np.stack(got), seqs, atol=1e-3)  # stored as float16
 
 
 def test_database_storage_round_trip(tmp_path, monkeypatch):
@@ -56,7 +59,7 @@ def test_database_storage_round_trip(tmp_path, monkeypatch):
     storage.save_sequence("please", 0, seq)
     storage.save_sequence("please", 1, seq)
     got = storage.fetch_sequences(["please"], no_sequences=2, sequence_length=30)["please"]
-    assert len(got) == 2 and np.array_equal(got[0], seq)
+    assert len(got) == 2 and np.allclose(got[0], seq, atol=1e-3)  # stored as float16
 
     storage.clear_label("please")
     assert storage.fetch_sequences(["please"], 2, 30).get("please", []) == []

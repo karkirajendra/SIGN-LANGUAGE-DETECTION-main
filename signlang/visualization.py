@@ -48,7 +48,7 @@ def prob_viz(res, signs, input_frame, colors):
     bar_max = min(260, w // 3)
     panel_h = 20 + 40 * len(signs)
     draw_panel(output_frame, 0, h - 40 - panel_h, bar_max + 150, panel_h)
-    for num, (prob, sign) in enumerate(zip(res, signs)):
+    for num, (prob, sign) in enumerate(zip(res, signs, strict=False)):
         color = colors[num] if num < len(colors) else (200, 200, 200)
         y = h - 40 - panel_h + 30 + num * 40
         draw_text(output_frame, str(sign), (12, y + 4), 0.6, (255, 255, 255), 1)
@@ -62,4 +62,4 @@ def prob_viz(res, signs, input_frame, colors):
 def draw_sentence(image, sentence):
     h, w = image.shape[:2]
     draw_panel(image, 0, 0, w, 44)
-    draw_text(image, ' '.join(sentence) if sentence else "...", (12, 31), 0.9, (255, 255, 255), 2)
+    draw_text(image, " ".join(sentence) if sentence else "...", (12, 31), 0.9, (255, 255, 255), 2)

@@ -4,6 +4,7 @@ A Tracker runs pose and hand landmarkers (plus face, if USE_FACE_LANDMARKS is se
 Its output is a FrameResult with the same layout that extractk() has always used, so the stored
 data and trained models keep the same feature order.
 """
+
 import hashlib
 import os
 import time
@@ -12,24 +13,36 @@ from dataclasses import dataclass
 from typing import Optional
 
 import cv2
-import numpy as np
 import mediapipe as mp
+import numpy as np
 from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python.vision import (
-    FaceLandmarker, FaceLandmarkerOptions,
-    HandLandmarker, HandLandmarkerOptions,
-    PoseLandmarker, PoseLandmarkerOptions,
+    FaceLandmarker,
+    FaceLandmarkerOptions,
+    HandLandmarker,
+    HandLandmarkerOptions,
+    PoseLandmarker,
+    PoseLandmarkerOptions,
     RunningMode,
 )
 from mediapipe.tasks.python.vision.face_landmarker import FaceLandmarksConnections
 from mediapipe.tasks.python.vision.hand_landmarker import HandLandmarksConnections
 from mediapipe.tasks.python.vision.pose_landmarker import PoseLandmarksConnections
 
-from src.config import (MODELS_DIR, MODEL_URLS, MODEL_SHA256, USE_FACE_LANDMARKS,
-                        MIN_DETECTION_CONFIDENCE, MIN_TRACKING_CONFIDENCE,
-                        MIRROR_CAMERA, SWAP_HAND_LABELS)
+from signlang.config import (
+    MIN_DETECTION_CONFIDENCE,
+    MIN_TRACKING_CONFIDENCE,
+    MIRROR_CAMERA,
+    MODEL_SHA256,
+    MODEL_URLS,
+    MODELS_DIR,
+    NORMALIZE_LANDMARKS,
+    SWAP_HAND_LABELS,
+    USE_FACE_LANDMARKS,
+)
 
 POSE_N, HAND_N, FACE_N = 33, 21, 468
+POSE_LEFT_SHOULDER, POSE_RIGHT_SHOULDER = 11, 12
 
 
 def _sha256(path):
@@ -61,6 +74,7 @@ class FrameResult:
 
     pose: (33, 4) x, y, z, visibility. left_hand / right_hand: (21, 3). face: (468, 3).
     """
+
     pose: Optional[np.ndarray] = None
     left_hand: Optional[np.ndarray] = None
     right_hand: Optional[np.ndarray] = None
@@ -81,23 +95,38 @@ class Tracker:
     def __init__(self):
         conf = MIN_DETECTION_CONFIDENCE
         track = MIN_TRACKING_CONFIDENCE
-        self._pose = PoseLandmarker.create_from_options(PoseLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=ensure_model("pose_landmarker_lite.task")),
-            running_mode=RunningMode.VIDEO, num_poses=1,
-            min_pose_detection_confidence=conf, min_pose_presence_confidence=conf,
-            min_tracking_confidence=track))
-        self._hands = HandLandmarker.create_from_options(HandLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=ensure_model("hand_landmarker.task")),
-            running_mode=RunningMode.VIDEO, num_hands=2,
-            min_hand_detection_confidence=conf, min_hand_presence_confidence=conf,
-            min_tracking_confidence=track))
+        self._pose = PoseLandmarker.create_from_options(
+            PoseLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=ensure_model("pose_landmarker_lite.task")),
+                running_mode=RunningMode.VIDEO,
+                num_poses=1,
+                min_pose_detection_confidence=conf,
+                min_pose_presence_confidence=conf,
+                min_tracking_confidence=track,
+            )
+        )
+        self._hands = HandLandmarker.create_from_options(
+            HandLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=ensure_model("hand_landmarker.task")),
+                running_mode=RunningMode.VIDEO,
+                num_hands=2,
+                min_hand_detection_confidence=conf,
+                min_hand_presence_confidence=conf,
+                min_tracking_confidence=track,
+            )
+        )
         self._face = None
         if USE_FACE_LANDMARKS:
-            self._face = FaceLandmarker.create_from_options(FaceLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=ensure_model("face_landmarker.task")),
-                running_mode=RunningMode.VIDEO, num_faces=1,
-                min_face_detection_confidence=conf, min_face_presence_confidence=conf,
-                min_tracking_confidence=track))
+            self._face = FaceLandmarker.create_from_options(
+                FaceLandmarkerOptions(
+                    base_options=BaseOptions(model_asset_path=ensure_model("face_landmarker.task")),
+                    running_mode=RunningMode.VIDEO,
+                    num_faces=1,
+                    min_face_detection_confidence=conf,
+                    min_face_presence_confidence=conf,
+                    min_tracking_confidence=track,
+                )
+            )
         self._last_ts = 0
 
     def _timestamp(self):
@@ -116,7 +145,7 @@ class Tracker:
             result.pose = _to_array(pose_res.pose_landmarks[0], 4)
 
         hand_res = self._hands.detect_for_video(mp_image, ts)
-        for landmarks, handedness in zip(hand_res.hand_landmarks, hand_res.handedness):
+        for landmarks, handedness in zip(hand_res.hand_landmarks, hand_res.handedness, strict=False):
             arr = _to_array(landmarks, 3)
             is_left = handedness[0].category_name == "Left"
             if is_left != SWAP_HAND_LABELS:
@@ -170,14 +199,12 @@ def _draw_set(image, arr, connections, line_color, point_color, thickness, radiu
 
 
 def draw_styled_landmarks(image, results):
-    _draw_set(image, results.face, FaceLandmarksConnections.FACE_LANDMARKS_CONTOURS,
-              (245, 66, 230), (245, 117, 66), 1, 1)
-    _draw_set(image, results.pose, PoseLandmarksConnections.POSE_LANDMARKS,
-              (245, 66, 230), (245, 117, 66), 2, 4)
-    _draw_set(image, results.left_hand, HandLandmarksConnections.HAND_CONNECTIONS,
-              (80, 256, 121), (80, 110, 10), 2, 4)
-    _draw_set(image, results.right_hand, HandLandmarksConnections.HAND_CONNECTIONS,
-              (121, 44, 250), (121, 22, 76), 2, 4)
+    _draw_set(
+        image, results.face, FaceLandmarksConnections.FACE_LANDMARKS_CONTOURS, (245, 66, 230), (245, 117, 66), 1, 1
+    )
+    _draw_set(image, results.pose, PoseLandmarksConnections.POSE_LANDMARKS, (245, 66, 230), (245, 117, 66), 2, 4)
+    _draw_set(image, results.left_hand, HandLandmarksConnections.HAND_CONNECTIONS, (80, 256, 121), (80, 110, 10), 2, 4)
+    _draw_set(image, results.right_hand, HandLandmarksConnections.HAND_CONNECTIONS, (121, 44, 250), (121, 22, 76), 2, 4)
 
 
 def _flatten(arr, count, dims):
@@ -192,8 +219,39 @@ def _flatten(arr, count, dims):
     return out.flatten()
 
 
+def normalize_body(results):
+    """Return a copy of `results` with x, y, z made relative to the shoulder centre and scaled by shoulder width.
+
+    Visibility is left unchanged. If the shoulders aren't visible, the results are returned as they are.
+    """
+    if results.pose is None:
+        return results
+    left = results.pose[POSE_LEFT_SHOULDER, :3]
+    right = results.pose[POSE_RIGHT_SHOULDER, :3]
+    scale = float(np.linalg.norm(left[:2] - right[:2]))
+    if scale < 1e-4:
+        return results
+    center = (left + right) / 2.0
+
+    def fix(arr):
+        if arr is None:
+            return None
+        out = arr.copy()
+        out[:, :3] = (out[:, :3] - center) / scale
+        return out
+
+    return FrameResult(
+        pose=fix(results.pose),
+        left_hand=fix(results.left_hand),
+        right_hand=fix(results.right_hand),
+        face=fix(results.face),
+    )
+
+
 def extractk(results):
     """Feature vector for one frame: pose, right hand, [face], left hand (NUM_FEATURES long)."""
+    if NORMALIZE_LANDMARKS:
+        results = normalize_body(results)
     parts = [
         _flatten(results.pose, POSE_N, 4),  # x, y, z, visibility
         _flatten(results.right_hand, HAND_N, 3),

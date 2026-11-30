@@ -1,22 +1,25 @@
 """Evaluate the saved model on the held-out test split (same split as training).
 
-Run from the project root:  python -m scripts.evaluate_model
+Run from the project root:  signlang evaluate
 """
+
 import logging
 
 import numpy as np
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 from tensorflow.keras.models import load_model
 
-from src.config import signs, no_sequences, sequence_length, MODEL_NAME, TEST_SIZE, NUM_FEATURES
-from src.data_utils import create_label_map, load_sequences, prepare_data
-from src.model_utils import check_model_input
+from signlang.config import MODEL_NAME, NUM_FEATURES, TEST_SIZE, no_sequences, sequence_length, signs
+from signlang.data_utils import create_label_map, load_sequences, prepare_data
+from signlang.model_meta import check_meta
+from signlang.model_utils import check_model_input
+from signlang.run_utils import setup_logging
 
-logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("evaluate")
 
 
 def main():
+    setup_logging("evaluate")
     label_map = create_label_map(signs)
     sequences, labels = load_sequences(signs, no_sequences, sequence_length, label_map)
     _, X_test, _, y_test = prepare_data(sequences, labels, test_size=TEST_SIZE)
@@ -24,8 +27,9 @@ def main():
     model = load_model(MODEL_NAME)
     try:
         check_model_input(model, sequence_length, NUM_FEATURES)
+        check_meta(MODEL_NAME)
     except ValueError as err:
-        raise SystemExit(str(err))
+        raise SystemExit(str(err)) from err
     probs = model.predict(X_test, verbose=0)
 
     ytrue = np.argmax(y_test, axis=1)
@@ -33,10 +37,11 @@ def main():
     names = [str(s) for s in signs]
     log.info("Test samples: %d", len(ytrue))
     log.info("Accuracy: %.4f", accuracy_score(ytrue, ypred))
-    log.info("\n%s", classification_report(ytrue, ypred, labels=range(len(names)),
-                                           target_names=names, zero_division=0))
-    log.info("Confusion matrix (rows = actual, columns = predicted):\n%s",
-             confusion_matrix(ytrue, ypred, labels=range(len(names))))
+    log.info("\n%s", classification_report(ytrue, ypred, labels=range(len(names)), target_names=names, zero_division=0))
+    log.info(
+        "Confusion matrix (rows = actual, columns = predicted):\n%s",
+        confusion_matrix(ytrue, ypred, labels=range(len(names))),
+    )
 
 
 if __name__ == "__main__":

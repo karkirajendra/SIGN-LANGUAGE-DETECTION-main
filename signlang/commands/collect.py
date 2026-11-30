@@ -1,35 +1,41 @@
 """Record landmark sequences from the webcam for each sign.
 
-Run from the project root:  python -m scripts.collect_data
+Run from the project root:  signlang collect
 Press Q at any time to stop. Only complete sequences are saved.
 """
+
 import logging
 import time
+from functools import partial
 
 import cv2
 import numpy as np
 
-from src.config import signs, no_sequences, sequence_length, COUNTDOWN_SECONDS
-from src.mediapipe_utils import (create_tracker, mediapipe_detection, draw_styled_landmarks,
-                                 extractk, mirror_frame)
-from src.storage import clear_label, save_sequence, using_database
-from src.visualization import draw_panel, draw_text, draw_progress, draw_hint_bar, draw_status
+from signlang.config import COUNTDOWN_SECONDS, no_sequences, sequence_length, signs
+from signlang.mediapipe_utils import create_tracker, draw_styled_landmarks, extractk, mediapipe_detection, mirror_frame
+from signlang.run_utils import setup_logging
+from signlang.storage import clear_label, save_sequence, using_database
+from signlang.visualization import draw_hint_bar, draw_panel, draw_progress, draw_status, draw_text
 
 WINDOW = "Sign Data Collection"
-logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("collect")
 
 
 def draw_chrome(image, action, sign_idx, seq, progress, hands_ok, big_text=None):
     h, w = image.shape[:2]
     draw_panel(image, 0, 0, w, 44)
-    draw_text(image, f"Sign: {action}  ({sign_idx + 1}/{len(signs)})   Video {seq + 1}/{no_sequences}",
-              (12, 30), 0.7, (255, 255, 255), 2)
+    draw_text(
+        image,
+        f"Sign: {action}  ({sign_idx + 1}/{len(signs)})   Video {seq + 1}/{no_sequences}",
+        (12, 30),
+        0.7,
+        (255, 255, 255),
+        2,
+    )
     draw_progress(image, 0, 44, w, 6, progress)
     draw_status(image, "Hands detected" if hands_ok else "No hands", hands_ok)
     if big_text:
-        cv2.putText(image, big_text, (w // 2 - 40, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 3,
-                    (80, 220, 120), 6, cv2.LINE_AA)
+        cv2.putText(image, big_text, (w // 2 - 40, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 3, (80, 220, 120), 6, cv2.LINE_AA)
     draw_hint_bar(image, "Q: stop collecting")
 
 
@@ -47,10 +53,11 @@ def _db_call(description, fn):
                 f"{description} failed twice: {second}\n"
                 "Sequences already saved are kept. Fix the database connection and run again; "
                 "the sign being recorded will be re-collected from the start."
-            )
+            ) from second
 
 
 def main():
+    setup_logging("collect")
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         raise SystemExit("Cannot open webcam (device 0).")
@@ -70,7 +77,7 @@ def _collect(cap):
             if stop:
                 break
             if using_database():
-                _db_call(f"Clearing old '{action}' samples", lambda: clear_label(str(action)))
+                _db_call(f"Clearing old '{action}' samples", partial(clear_label, str(action)))
             for seq in range(no_sequences):
                 done_frac = (sign_idx * no_sequences + seq) / total
 
@@ -85,7 +92,7 @@ def _collect(cap):
                     remaining = int(np.ceil(end - time.monotonic()))
                     draw_chrome(image, action, sign_idx, seq, done_frac, False, big_text=str(remaining))
                     cv2.imshow(WINDOW, image)
-                    if cv2.waitKey(10) & 0xFF == ord('q'):
+                    if cv2.waitKey(10) & 0xFF == ord("q"):
                         stop = True
                         break
                 if stop:
@@ -105,15 +112,14 @@ def _collect(cap):
                     progress = (sign_idx * no_sequences + seq + in_seq) / total
                     draw_chrome(image, action, sign_idx, seq, progress, hands_ok)
                     cv2.imshow(WINDOW, image)
-                    if cv2.waitKey(10) & 0xFF == ord('q'):
+                    if cv2.waitKey(10) & 0xFF == ord("q"):
                         stop = True
                         break
 
                 # A sequence interrupted by Q is discarded.
                 if len(frames) == sequence_length:
                     data = np.stack(frames)
-                    _db_call(f"Saving '{action}' video {seq + 1}",
-                             lambda: save_sequence(str(action), seq, data))
+                    _db_call(f"Saving '{action}' video {seq + 1}", partial(save_sequence, str(action), seq, data))
                     saved += 1
                 if stop:
                     break

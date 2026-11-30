@@ -53,3 +53,8 @@ models/
 *.keras
 sign1.keras
 MP_Data/
+
+# Run folders, text logs and configs with local paths
+runs/
+logs/
+configs/*.local.yaml

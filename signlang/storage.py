@@ -8,14 +8,29 @@ Examples:
     PostgreSQL: postgresql+psycopg2://user:password@localhost:5432/signs
     MySQL:      mysql+pymysql://user:password@localhost:3306/signs
 """
+
 import os
 
 import numpy as np
-from sqlalchemy import (Column, DateTime, Float, Integer, LargeBinary, MetaData, String,
-                        Table, UniqueConstraint, create_engine, delete, func, insert, select)
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    delete,
+    func,
+    insert,
+    select,
+)
 from sqlalchemy.dialects.mysql import LONGBLOB
 
-from src.config import DATABASE_URL, DATA_PATH, NUM_FEATURES
+from signlang.config import DATA_PATH, DATABASE_URL, NUM_FEATURES, STORAGE_DTYPE
 
 # A 30 x 1662 float32 sequence is ~200 KB, which exceeds MySQL's BLOB limit (64 KB).
 BLOB = LargeBinary().with_variant(LONGBLOB(), "mysql")
@@ -23,20 +38,23 @@ BLOB = LargeBinary().with_variant(LONGBLOB(), "mysql")
 metadata = MetaData()
 
 sign_samples = Table(
-    "sign_samples", metadata,
+    "sign_samples",
+    metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("label", String(64), nullable=False, index=True),
     Column("sequence_no", Integer, nullable=False),
     Column("frames", Integer, nullable=False),
     Column("features", Integer, nullable=False),
-    Column("data", BLOB, nullable=False),  # float32, shape (frames, features), C order
+    Column("data", BLOB, nullable=False),  # shape (frames, features), C order, in `dtype`
+    Column("dtype", String(8), nullable=False, server_default="float32"),
     Column("created_at", DateTime, server_default=func.now()),
     # One row per sign and video number; re-collecting a sign clears its rows first.
     UniqueConstraint("label", "sequence_no", name="uq_sign_sequence"),
 )
 
 model_runs = Table(
-    "model_runs", metadata,
+    "model_runs",
+    metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("name", String(255), nullable=False),
     Column("file_path", String(512), nullable=False),
@@ -71,20 +89,26 @@ def clear_label(label):
 
 
 def save_sequence(label, sequence_no, frames):
-    """Save one sequence of shape (sequence_length, NUM_FEATURES)."""
-    frames = np.asarray(frames, dtype=np.float32)
+    """Save one sequence of shape (sequence_length, NUM_FEATURES), stored as STORAGE_DTYPE (float16 by default).
+
+    float16 halves the storage; the loader converts back to float32 for training.
+    """
+    frames = np.asarray(frames, dtype=STORAGE_DTYPE)
     if frames.ndim != 2 or frames.shape[1] != NUM_FEATURES:
         raise ValueError(f"Expected (frames, {NUM_FEATURES}) but got {frames.shape}")
 
     if using_database():
         with _get_engine().begin() as conn:
-            conn.execute(insert(sign_samples).values(
-                label=label,
-                sequence_no=sequence_no,
-                frames=frames.shape[0],
-                features=frames.shape[1],
-                data=frames.tobytes(),
-            ))
+            conn.execute(
+                insert(sign_samples).values(
+                    label=label,
+                    sequence_no=sequence_no,
+                    frames=frames.shape[0],
+                    features=frames.shape[1],
+                    data=frames.tobytes(),
+                    dtype=STORAGE_DTYPE,
+                )
+            )
     else:
         for frame_num, frame in enumerate(frames):
             path = os.path.join(DATA_PATH, label, str(sequence_no), f"{frame_num}.npy")
@@ -96,19 +120,26 @@ def fetch_sequences(signs, no_sequences, sequence_length):
     """Return {label: [array(sequence_length, NUM_FEATURES), ...]} in sequence order."""
     result = {}
     if using_database():
-        query = (select(sign_samples.c.label, sign_samples.c.frames,
-                        sign_samples.c.features, sign_samples.c.data)
-                 .where(sign_samples.c.label.in_([str(s) for s in signs]))
-                 .order_by(sign_samples.c.label, sign_samples.c.sequence_no))
+        query = (
+            select(
+                sign_samples.c.label,
+                sign_samples.c.frames,
+                sign_samples.c.features,
+                sign_samples.c.data,
+                sign_samples.c.dtype,
+            )
+            .where(sign_samples.c.label.in_([str(s) for s in signs]))
+            .order_by(sign_samples.c.label, sign_samples.c.sequence_no)
+        )
         with _get_engine().connect() as conn:
-            for label, frames, features, data in conn.execute(query):
+            for label, frames, features, data, dtype in conn.execute(query):
                 if frames != sequence_length or features != NUM_FEATURES:
                     raise ValueError(
                         f"Stored sequence for '{label}' is ({frames}, {features}) but the config "
                         f"expects ({sequence_length}, {NUM_FEATURES}). Re-collect the data, or "
                         f"check USE_FACE_LANDMARKS."
                     )
-                arr = np.frombuffer(data, dtype=np.float32).reshape(frames, features)
+                arr = np.frombuffer(data, dtype=dtype).reshape(frames, features).astype(np.float32)
                 result.setdefault(label, []).append(arr)
     else:
         for action in signs:
@@ -118,7 +149,7 @@ def fetch_sequences(signs, no_sequences, sequence_length):
                 if not os.path.isdir(seq_dir):
                     break  # missing sequences are reported by load_sequences
                 frames = [np.load(os.path.join(seq_dir, f"{i}.npy")) for i in range(sequence_length)]
-                seqs.append(np.stack(frames))
+                seqs.append(np.stack(frames).astype(np.float32))
             result[str(action)] = seqs
     return result
 
@@ -128,5 +159,20 @@ def record_model_run(name, file_path, epochs, accuracy):
     if not using_database():
         return
     with _get_engine().begin() as conn:
-        conn.execute(insert(model_runs).values(
-            name=name, file_path=file_path, epochs=epochs, accuracy=accuracy))
+        conn.execute(insert(model_runs).values(name=name, file_path=file_path, epochs=epochs, accuracy=accuracy))
+
+
+def count_sequences():
+    """Return {sign: number of stored sequences}, for either storage mode."""
+    if using_database():
+        query = select(sign_samples.c.label, func.count()).group_by(sign_samples.c.label)
+        with _get_engine().connect() as conn:
+            return {label: int(n) for label, n in conn.execute(query)}
+    counts = {}
+    if not os.path.isdir(DATA_PATH):
+        return counts
+    for label in sorted(os.listdir(DATA_PATH)):
+        label_dir = os.path.join(DATA_PATH, label)
+        if os.path.isdir(label_dir):
+            counts[label] = sum(1 for d in os.listdir(label_dir) if d.isdigit())
+    return counts
