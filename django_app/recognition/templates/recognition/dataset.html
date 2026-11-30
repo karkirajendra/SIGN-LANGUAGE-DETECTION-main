@@ -26,4 +26,20 @@
     {% endfor %}
   </table>
 </div>
+
+{% if is_staff %}
+<h2>Add a sign</h2>
+<div class="card">
+  <p class="muted">Adds a sign to <code>configs/default.yaml</code>. The new sign appears after you <strong>restart the server</strong>, then you can record its videos on the Collect page.</p>
+  <form method="post" action="{% url 'add_sign' %}">
+    {% csrf_token %}
+    <div class="field">
+      <label for="sign_name">New sign name</label>
+      <input type="text" id="sign_name" name="sign_name" placeholder="for example: thanks" maxlength="40" required>
+      <p class="muted">Letters, digits, "_" or "-", starting with a letter. No spaces.</p>
+    </div>
+    <button class="btn" type="submit">Add sign</button>
+  </form>
+</div>
+{% endif %}
 {% endblock %}

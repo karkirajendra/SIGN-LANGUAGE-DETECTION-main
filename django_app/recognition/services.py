@@ -4,6 +4,7 @@ Everything the Streamlit app does (data, runs, recording, live recognition, jobs
 so the views stay thin and the logic can be tested without a browser.
 """
 
+import base64
 import os
 import subprocess
 import sys
@@ -23,13 +24,13 @@ from signlang.config import (
     CV_FOLDS,
     DATA_PATH,
     MIN_HAND_RATE,
+    MIRROR_CAMERA,
     MODEL_NAME,
     NORMALIZE_LANDMARKS,
     NUM_FEATURES,
     PROJECT_ROOT,
     SWAP_HAND_LABELS,
     USE_FACE_LANDMARKS,
-    MIRROR_CAMERA,
     no_sequences,
     sequence_length,
     signs,
@@ -40,9 +41,51 @@ from signlang.model_meta import check_meta, require_model
 from signlang.model_utils import check_model_input
 from signlang.quality import describe, sequence_quality
 from signlang.webapp.data import active_model_info, delete_sign_samples, list_cv_results, list_runs
+from signlang.webapp.data import add_sign as add_sign_to_config
 
 JOBS_DIR = Path(django_settings.BASE_DIR) / "jobs"
 SIGN_NAMES = [str(s) for s in signs]
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+# One face model shared by all requests. MediaPipe's landmarker is not safe to call from several threads at once.
+_face_lock = threading.Lock()
+_face_cache = {}
+
+
+def add_sign(name):
+    """Add a sign to the config file. The server must be restarted before the new sign is used."""
+    return add_sign_to_config(name, SIGN_NAMES)
+
+
+def golden_ratio_for_photo(blob):
+    """Analyze an uploaded photo. Returns template data, or raises ValueError with a message for the user."""
+    from signlang.golden_ratio import PHI, analyze_image, create_face_landmarker
+
+    if len(blob) > MAX_PHOTO_BYTES:
+        raise ValueError("The photo is larger than 10 MB. Try a smaller image.")
+    image = cv2.imdecode(np.frombuffer(blob, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Could not read this image. Try a JPG or PNG file.")
+    with _face_lock:
+        if "model" not in _face_cache:
+            _face_cache["model"] = create_face_landmarker()
+        result = analyze_image(image, _face_cache["model"])
+    if result is None:
+        raise ValueError("No face found. Try a clearer, well-lit photo with the face looking at the camera.")
+
+    ok, jpeg = cv2.imencode(".jpg", image)
+    level = "ok" if result.score >= 70 else "warn" if result.score >= 40 else "bad"
+    return {
+        "score": result.score,
+        "category": result.category,
+        "level": level,
+        "warnings": result.warnings,
+        "phi": round(PHI, 2),
+        "measures": [
+            {"name": m.name, "value": round(m.value, 2), "closeness": round(m.closeness * 100)} for m in result.measures
+        ],
+        "photo": "data:image/jpeg;base64," + base64.b64encode(jpeg.tobytes()).decode("ascii") if ok else None,
+    }
 
 
 # ---------------------------------------------------------------- data and results

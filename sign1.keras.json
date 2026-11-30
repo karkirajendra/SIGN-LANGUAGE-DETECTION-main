@@ -1,0 +1,11 @@
+{
+  "format_version": 1,
+  "signs": [
+    "please",
+    "yes"
+  ],
+  "sequence_length": 30,
+  "num_features": 258,
+  "use_face_landmarks": false,
+  "normalize_landmarks": true
+}

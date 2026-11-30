@@ -3,10 +3,17 @@
 import glob
 import json
 import os
+import re
 import shutil
 
+import yaml
+
 from signlang import storage
-from signlang.config import DATA_PATH, MODEL_NAME, RUNS_DIR
+from signlang.config import CONFIG_FILE, DATA_PATH, MODEL_NAME, RUNS_DIR
+
+# A sign name becomes a folder name and a database label, so keep it to letters, digits, "_" and "-".
+SIGN_NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+_SIGNS_LINE = re.compile(r"^(signs:\s*)\[.*?\]", re.MULTILINE)
 
 
 def _load_json_files(pattern):
@@ -49,6 +56,54 @@ def delete_sign_samples(label):
         raise ValueError("Refusing to delete outside the data folder.")
     if os.path.isdir(target):
         shutil.rmtree(target)
+
+
+def validate_sign_name(name, existing):
+    """Return the cleaned sign name, or raise ValueError with a message for the user."""
+    name = (name or "").strip()
+    if not SIGN_NAME_PATTERN.match(name):
+        raise ValueError("Use 1 to 40 letters, digits, '_' or '-', starting with a letter (no spaces).")
+    if name in existing:
+        raise ValueError(f"'{name}' is already a sign.")
+    return name
+
+
+def add_sign_to_text(text, name):
+    """Return the config text with `name` appended to the single-line `signs: [...]` list.
+
+    Only the list is rewritten, so comments and the rest of the file are kept as they are.
+    """
+    match = _SIGNS_LINE.search(text)
+    if not match:
+        raise ValueError("The config file needs a single-line 'signs: [...]' entry to add a sign to.")
+    current = yaml.safe_load(match.group(0).split(":", 1)[1].strip())
+    updated = [*current, name]
+    items = ", ".join(f'"{s}"' for s in updated)
+    replacement = f"{match.group(1)}[{items}]"
+    return text[: match.start()] + replacement + text[match.end() :]
+
+
+def add_sign(name, existing):
+    """Add a sign to the active config file. The app must be restarted before it takes effect."""
+    if os.getenv("SIGNS") is not None:
+        raise ValueError("The SIGNS environment variable overrides the config file, so it cannot be changed here.")
+    name = validate_sign_name(name, existing)
+    with open(CONFIG_FILE, encoding="utf-8") as f:
+        text = f.read()
+    new_text = add_sign_to_text(text, name)
+    tmp = f"{CONFIG_FILE}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(new_text)
+    os.replace(tmp, CONFIG_FILE)
+    return name
+
+
+def matrix_matches(matrix, names):
+    """True when a saved confusion matrix covers exactly the current signs.
+
+    A run trained before a sign was added has a smaller matrix, which can't be drawn with the current names.
+    """
+    return len(matrix) == len(names) and all(len(row) == len(names) for row in matrix)
 
 
 def confusion_rows(matrix, names):

@@ -1,5 +1,6 @@
 import functools
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
@@ -25,6 +26,8 @@ def staff_required(view):
 
 def _confusion_rows(run, names):
     matrix = run["confusion_matrix"]
+    if len(matrix) != len(names) or any(len(row) != len(names) for row in matrix):
+        return None  # trained on a different set of signs; the template hides the matrix
     top = max((max(row) for row in matrix), default=0) or 1
     return [
         {"actual": names[i], "cells": [{"n": matrix[i][j], "shade": round(matrix[i][j] / top, 2)} for j in range(len(names))]}
@@ -180,6 +183,33 @@ def delete_sign(request):
         return redirect("dataset")
     services.delete_sign(sign)
     return redirect("dataset")
+
+
+@staff_required
+@require_POST
+def add_sign(request):
+    try:
+        added = services.add_sign(request.POST.get("sign_name", ""))
+    except (ValueError, OSError) as err:
+        messages.error(request, str(err))
+    else:
+        messages.success(request, f"Added '{added}'. Restart the server to start recording it.")
+    return redirect("dataset")
+
+
+@login_required
+def golden_ratio(request):
+    context = {"result": None, "error": None}
+    if request.method == "POST":
+        photo = request.FILES.get("photo")
+        if photo is None:
+            context["error"] = "Choose a photo first."
+        else:
+            try:
+                context["result"] = services.golden_ratio_for_photo(photo.read())
+            except ValueError as err:
+                context["error"] = str(err)
+    return render(request, "recognition/golden_ratio.html", context)
 
 
 @login_required

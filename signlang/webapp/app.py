@@ -46,7 +46,9 @@ from signlang.model_meta import require_model  # noqa: E402
 from signlang.quality import describe, sequence_quality  # noqa: E402
 from signlang.webapp.data import (  # noqa: E402
     active_model_info,
+    add_sign,
     confusion_rows,
+    matrix_matches,
     delete_sign_samples,
     list_cv_results,
     list_runs,
@@ -165,10 +167,13 @@ def page_dashboard():
                     f"{badge(f'{latest['epochs_run']} epochs', 'info')}",
                     unsafe_allow_html=True,
                 )
-                st.altair_chart(
-                    confusion_chart(confusion_rows(latest["confusion_matrix"], SIGN_NAMES), SIGN_NAMES),
-                    use_container_width=True,
-                )
+                if matrix_matches(latest["confusion_matrix"], SIGN_NAMES):
+                    st.altair_chart(
+                        confusion_chart(confusion_rows(latest["confusion_matrix"], SIGN_NAMES), SIGN_NAMES),
+                        use_container_width=True,
+                    )
+                else:
+                    st.caption("This run was trained on different signs. Train again to see its confusion matrix.")
         else:
             if model_ready:
                 empty_state(
@@ -377,10 +382,13 @@ def page_cross_validation():
         st.altair_chart(bar_chart(fold_rows, "fold", "accuracy", height=220), use_container_width=True)
     with right:
         st.markdown("**Confusion matrix (all folds pooled)**")
-        st.altair_chart(
-            confusion_chart(confusion_rows(cv["confusion_matrix"], SIGN_NAMES), SIGN_NAMES),
-            use_container_width=True,
-        )
+        if matrix_matches(cv["confusion_matrix"], SIGN_NAMES):
+            st.altair_chart(
+                confusion_chart(confusion_rows(cv["confusion_matrix"], SIGN_NAMES), SIGN_NAMES),
+                use_container_width=True,
+            )
+        else:
+            st.caption("This run was done on different signs. Run cross-validation again to see its matrix.")
 
     st.markdown("**Per sign**")
     st.dataframe(
@@ -485,6 +493,23 @@ def page_dataset():
                     st.toast(f"Deleted samples for '{s}'.")
                     st.rerun()
 
+    st.subheader("Add a sign")
+    with st.container(border=True):
+        st.markdown(
+            "Adds a sign to `configs/default.yaml`. The new sign appears after you **restart the app**, "
+            "then you can record its videos on the **Collect** page."
+        )
+        with st.form("add_sign", clear_on_submit=True):
+            new_name = st.text_input("New sign name", placeholder="for example: thanks")
+            submitted = st.form_submit_button("Add sign", type="primary")
+        if submitted:
+            try:
+                added = add_sign(new_name, SIGN_NAMES)
+            except (ValueError, OSError) as err:
+                st.error(str(err))
+            else:
+                st.success(f"Added '{added}'. Stop the app and run `signlang app` again to start using it.")
+
 
 def page_settings():
     page_header("Settings", "The active configuration. Change it in configs/default.yaml, then restart the app.")
@@ -523,6 +548,71 @@ def page_settings():
                 )
 
 
+@st.cache_resource(show_spinner="Loading face model...")
+def load_face_landmarker():
+    from signlang.golden_ratio import create_face_landmarker
+
+    return create_face_landmarker()
+
+
+def page_golden_ratio():
+    page_header(
+        "Golden ratio face analysis",
+        "Scores how closely a face's proportions match the golden ratio (1.618), from 1 to 100. "
+        "This measures proportion only. It is not a judgement of how attractive someone is.",
+    )
+    upload_tab, camera_tab = st.tabs(["Upload a photo", "Use camera"])
+    with upload_tab:
+        uploaded = st.file_uploader("Photo", type=["jpg", "jpeg", "png"], label_visibility="collapsed")
+    with camera_tab:
+        captured = st.camera_input("Take a photo", label_visibility="collapsed")
+
+    source = uploaded or captured
+    if source is None:
+        empty_state("No photo yet", "Upload a straight-on photo of one face, or take one with the camera.")
+        return
+
+    from signlang.golden_ratio import PHI, analyze_image
+
+    image = cv2.imdecode(np.frombuffer(source.getvalue(), np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        st.error("Could not read this image. Try a JPG or PNG file.")
+        return
+    result = analyze_image(image, load_face_landmarker())
+    if result is None:
+        empty_state("No face found", "Try a clearer, well-lit photo with the face looking at the camera.")
+        return
+
+    photo_col, result_col = st.columns([2, 3], gap="large")
+    with photo_col:
+        st.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), use_column_width="always")
+    with result_col:
+        st.metric("Golden ratio score", f"{result.score} / 100")
+        show_badge(result.category, "ok" if result.score >= 70 else "warn" if result.score >= 40 else "bad")
+        st.progress(result.score / 100)
+        for message in result.warnings:
+            st.warning(message)
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Proportion": m.name,
+                        "Measured": round(m.value, 2),
+                        "Golden ratio": round(PHI, 2),
+                        "Closeness": f"{m.closeness:.0%}",
+                    }
+                    for m in result.measures
+                ]
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+        st.caption(
+            "Score = average closeness of each proportion to 1.618, scaled to 1–100. "
+            "Fixed formula: no training data is used."
+        )
+
+
 PAGES = {
     "Dashboard": (page_dashboard, "📊"),
     "Collect": (page_collect, "🎥"),
@@ -532,6 +622,7 @@ PAGES = {
     "Live": (page_live, "🤟"),
     "Dataset": (page_dataset, "🗂️"),
     "Settings": (page_settings, "⚙️"),
+    "Golden ratio": (page_golden_ratio, "📐"),
 }
 
 
