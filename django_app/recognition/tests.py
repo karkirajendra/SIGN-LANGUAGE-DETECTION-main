@@ -70,7 +70,11 @@ class StaffOnlyTest(TestCase):
     def test_staff_can_start_training_and_is_sent_to_the_job(self):
         self.client.force_login(self.staff)
         fake_job = mock.Mock(pk=7)
-        with mock.patch.object(services, "start_job", return_value=fake_job) as start:
+        ready = {"ready": True, "needed": 9, "short": [], "rows": [], "have": {}}
+        with (
+            mock.patch.object(services, "training_readiness", return_value=ready),
+            mock.patch.object(services, "start_job", return_value=fake_job) as start,
+        ):
             response = self.client.post(reverse("start_job", args=["train"]))
         start.assert_called_once()
         self.assertRedirects(response, reverse("job_detail", args=[7]), fetch_redirect_response=False)

@@ -30,7 +30,13 @@
 {% if is_staff %}
 <h2>Add a sign</h2>
 <div class="card">
-  <p class="muted">Adds a sign to <code>configs/default.yaml</code>. The new sign appears after you <strong>restart the server</strong>, then you can record its videos on the Collect page.</p>
+  <p><strong>To add a sign:</strong></p>
+  <ol>
+    <li>Add its name below. It is saved to <code>configs/default.yaml</code>.</li>
+    <li><strong>Restart the server</strong>. The new sign appears after the restart.</li>
+    <li>Record at least <strong>{{ min_videos }}</strong> videos for it on the Collect page.</li>
+    <li>Train again on the Train page. The old model doesn't know the new sign.</li>
+  </ol>
   <form method="post" action="{% url 'add_sign' %}">
     {% csrf_token %}
     <div class="field">

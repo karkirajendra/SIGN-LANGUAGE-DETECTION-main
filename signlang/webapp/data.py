@@ -2,6 +2,7 @@
 
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import shutil
 import yaml
 
 from signlang import storage
-from signlang.config import CONFIG_FILE, DATA_PATH, MODEL_NAME, RUNS_DIR
+from signlang.config import CONFIG_FILE, DATA_PATH, MODEL_NAME, RUNS_DIR, TEST_SIZE, VALIDATION_SPLIT
 
 # A sign name becomes a folder name and a database label, so keep it to letters, digits, "_" and "-".
 SIGN_NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
@@ -96,6 +97,47 @@ def add_sign(name, existing):
         f.write(new_text)
     os.replace(tmp, CONFIG_FILE)
     return name
+
+
+def min_sequences_per_sign(num_signs):
+    """Fewest videos per sign that let training's two stratified splits work.
+
+    Mirrors train.py: the test split takes TEST_SIZE of everything, then the validation split takes
+    VALIDATION_SPLIT of the rest. Each split must hold at least one video per sign.
+    """
+    for per_sign in range(1, 500):
+        total = num_signs * per_sign
+        test = math.ceil(TEST_SIZE * total)
+        validation = math.ceil(VALIDATION_SPLIT * (total - test))
+        if test >= num_signs and validation >= num_signs:
+            return per_sign
+    raise ValueError("No workable split for these settings. Check test_size and validation_split.")
+
+
+def training_status(counts, signs):
+    """Per-sign progress toward training, and whether training can run now."""
+    needed = min_sequences_per_sign(len(signs))
+    have = {s: counts.get(s, 0) for s in signs}
+    short = [s for s in signs if have[s] < needed]
+    return {"needed": needed, "have": have, "short": short, "ready": not short}
+
+
+def configured_signs():
+    """The sign list in the config file right now (it may differ from the list the app started with)."""
+    with open(CONFIG_FILE, encoding="utf-8") as f:
+        match = _SIGNS_LINE.search(f.read())
+    if not match:
+        return None
+    return yaml.safe_load(match.group(0).split(":", 1)[1].strip())
+
+
+def restart_needed(running_signs):
+    """True when the config file lists different signs from the ones this server loaded."""
+    try:
+        configured = configured_signs()
+    except OSError:
+        return False
+    return configured is not None and list(configured) != list(running_signs)
 
 
 def matrix_matches(matrix, names):

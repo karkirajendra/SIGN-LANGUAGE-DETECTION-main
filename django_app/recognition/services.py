@@ -40,7 +40,15 @@ from signlang.data_utils import _resample
 from signlang.model_meta import check_meta, require_model
 from signlang.model_utils import check_model_input
 from signlang.quality import describe, sequence_quality
-from signlang.webapp.data import active_model_info, delete_sign_samples, list_cv_results, list_runs
+from signlang.webapp.data import (
+    active_model_info,
+    delete_sign_samples,
+    list_cv_results,
+    list_runs,
+    min_sequences_per_sign,
+    restart_needed,
+    training_status,
+)
 from signlang.webapp.data import add_sign as add_sign_to_config
 
 JOBS_DIR = Path(django_settings.BASE_DIR) / "jobs"
@@ -50,6 +58,26 @@ MAX_PHOTO_BYTES = 10 * 1024 * 1024
 # One face model shared by all requests. MediaPipe's landmarker is not safe to call from several threads at once.
 _face_lock = threading.Lock()
 _face_cache = {}
+
+
+def training_readiness():
+    """Per-sign video counts and whether training can run now."""
+    status = training_status(storage.count_sequences(), SIGN_NAMES)
+    status["rows"] = [
+        {"sign": s, "videos": status["have"][s], "short": max(0, status["needed"] - status["have"][s])}
+        for s in SIGN_NAMES
+    ]
+    return status
+
+
+def min_videos_after_adding_sign():
+    """Videos per sign needed once one more sign has been added."""
+    return min_sequences_per_sign(len(SIGN_NAMES) + 1)
+
+
+def restart_pending():
+    """True when the config lists different signs from the ones this server loaded."""
+    return restart_needed(SIGN_NAMES)
 
 
 def add_sign(name):

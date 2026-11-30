@@ -17,14 +17,26 @@
     <p><span class="badge warn">Busy</span> Job #{{ running.pk }} ({{ running.kind }}) is running. Wait for it to finish.</p>
     <a href="{% url 'job_detail' running.pk %}">Watch it</a>
   {% elif is_staff %}
+    {% if readiness and not readiness.ready %}
+      <p class="muted">Each sign needs at least <strong>{{ readiness.needed }}</strong> videos before training. Record more on the Collect page: {{ readiness.short|join:", " }}.</p>
+    {% endif %}
     <form method="post" action="{% url 'start_job' kind %}">{% csrf_token %}
-      <button class="btn" type="submit">Start</button>
+      <button class="btn" type="submit" {% if readiness and not readiness.ready %}disabled{% endif %}>Start</button>
     </form>
   {% else %}
     <p class="muted">Only staff accounts can start jobs. Ask an administrator.</p>
   {% endif %}
 </div>
 
+{% if kind == "train" and readiness %}
+<h2>Videos per sign</h2>
+<div class="card"><table>
+  <tr><th>Sign</th><th class="num">Videos</th><th class="num">Needed</th><th>Status</th></tr>
+  {% for row in readiness.rows %}
+  <tr><td><strong>{{ row.sign }}</strong></td><td class="num">{{ row.videos }}</td><td class="num">{{ readiness.needed }}</td><td>{% if row.short %}<span class="badge warn">Record {{ row.short }} more</span>{% else %}<span class="badge ok">Ready</span>{% endif %}</td></tr>
+  {% endfor %}
+</table></div>
+{% endif %}
 {% if kind == "train" and runs %}
 <h2>Latest run</h2>
 <div class="card"><table>

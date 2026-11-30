@@ -99,3 +99,26 @@ class AddSignTest(TestCase):
         self.assertNotContains(self.client.get(reverse("dataset")), "Add a sign")
         self.client.force_login(self.staff)
         self.assertContains(self.client.get(reverse("dataset")), "Add a sign")
+
+
+class TrainingReadinessTest(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.staff = User.objects.create_user("teacher", password="pw-teacher-123", is_staff=True)
+
+    def test_start_is_refused_when_videos_are_short(self):
+        self.client.force_login(self.staff)
+        short = {"ready": False, "needed": 9, "short": ["thanks"], "rows": [], "have": {}}
+        with mock.patch.object(services, "training_readiness", return_value=short), mock.patch.object(
+            services, "start_job"
+        ) as start:
+            response = self.client.post(reverse("start_job", args=["train"]))
+        self.assertEqual(response.status_code, 409)
+        self.assertContains(response, "Each sign needs at least 9 videos", status_code=409)
+        start.assert_not_called()
+
+    def test_restart_notice_shows_when_config_changed(self):
+        self.client.force_login(self.staff)
+        with mock.patch.object(services, "restart_pending", return_value=True):
+            response = self.client.get(reverse("dataset"))
+        self.assertContains(response, "Restart the server to apply them.")

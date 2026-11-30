@@ -135,6 +135,7 @@ def _job_page_context(request, kind, title):
         "cv_runs": services.cv_runs()[:6] if kind == "cv" else [],
         "model": services.model_status(),
         "counts": services.sign_counts(),
+        "readiness": services.training_readiness() if kind == "train" else None,
     }
 
 
@@ -144,6 +145,16 @@ def start_job(request, kind):
     commands = {"train": ["train"], "evaluate": ["evaluate"], "cv": ["cv"]}
     if kind not in commands:
         raise PermissionDenied("Unknown job.")
+    if kind == "train" and not services.training_readiness()["ready"]:
+        readiness = services.training_readiness()
+        short = ", ".join(readiness["short"])
+        error = f"Each sign needs at least {readiness['needed']} videos before training. Short: {short}."
+        return render(
+            request,
+            "recognition/jobs_start.html",
+            {**_job_page_context(request, kind, "Job"), "error": error},
+            status=409,
+        )
     try:
         job = services.start_job(kind, commands[kind], user=request.user)
     except RuntimeError as err:
@@ -172,7 +183,15 @@ def api_job(request, pk):
 
 @login_required
 def dataset(request):
-    return render(request, "recognition/dataset.html", {"counts": services.sign_counts(), "is_staff": request.user.is_staff})
+    return render(
+        request,
+        "recognition/dataset.html",
+        {
+            "counts": services.sign_counts(),
+            "is_staff": request.user.is_staff,
+            "min_videos": services.min_videos_after_adding_sign(),
+        },
+    )
 
 
 @staff_required

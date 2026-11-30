@@ -48,10 +48,13 @@ from signlang.webapp.data import (  # noqa: E402
     active_model_info,
     add_sign,
     confusion_rows,
-    matrix_matches,
     delete_sign_samples,
     list_cv_results,
     list_runs,
+    matrix_matches,
+    min_sequences_per_sign,
+    restart_needed,
+    training_status,
 )
 from signlang.webapp.theme import (  # noqa: E402
     apply_theme,
@@ -309,7 +312,27 @@ def page_collect():
 def page_train():
     page_header("Train", "Train the model on all stored samples. Each run is saved and becomes the active model.")
     counts = storage.count_sequences()
-    ready = all(counts.get(s, 0) >= 2 for s in SIGN_NAMES)
+    status = training_status(counts, SIGN_NAMES)
+    ready = status["ready"]
+
+    st.subheader("Videos per sign")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Sign": s,
+                    "Videos": status["have"][s],
+                    "Needed": status["needed"],
+                    "Status": "Ready"
+                    if s not in status["short"]
+                    else f"Record {status['needed'] - status['have'][s]} more",
+                }
+                for s in SIGN_NAMES
+            ]
+        ),
+        hide_index=True,
+        use_container_width=True,
+    )
 
     with st.container(border=True):
         c1, c2, c3 = st.columns(3)
@@ -317,7 +340,10 @@ def page_train():
         c2.metric("Max epochs", EPOCHS, help="Early stopping usually finishes sooner")
         c3.metric("Signs", len(SIGN_NAMES))
         if not ready:
-            st.warning("Each sign needs at least 2 stored videos before training.")
+            st.warning(
+                f"Each sign needs at least {status['needed']} videos before training. "
+                f"Record more on the Collect page: {', '.join(status['short'])}."
+            )
         if st.button("Start training", type="primary", disabled=not ready):
             run_command(["train"], "Training")
 
@@ -496,8 +522,12 @@ def page_dataset():
     st.subheader("Add a sign")
     with st.container(border=True):
         st.markdown(
-            "Adds a sign to `configs/default.yaml`. The new sign appears after you **restart the app**, "
-            "then you can record its videos on the **Collect** page."
+            "**To add a sign:**\n"
+            "1. Add its name below. It is saved to `configs/default.yaml`.\n"
+            "2. **Restart the app**. The new sign appears after the restart.\n"
+            "3. Record videos for it on the **Collect** page, at least "
+            f"{min_sequences_per_sign(len(SIGN_NAMES) + 1)} for training to work.\n"
+            "4. Train again on the **Train** page. The old model doesn't know the new sign."
         )
         with st.form("add_sign", clear_on_submit=True):
             new_name = st.text_input("New sign name", placeholder="for example: thanks")
@@ -630,6 +660,8 @@ def render_sidebar():
     with st.sidebar:
         st.markdown('<div class="sl-brand">🤟 Sign Language</div>', unsafe_allow_html=True)
         st.markdown('<div class="sl-brand-sub">MediaPipe + neural network</div>', unsafe_allow_html=True)
+        if restart_needed(SIGN_NAMES):
+            st.warning("The signs in the config changed. Restart the app to apply them.")
         st.divider()
         labels = [f"{icon}  {name}" for name, (_, icon) in PAGES.items()]
         choice = st.radio("Navigate", labels, label_visibility="collapsed")

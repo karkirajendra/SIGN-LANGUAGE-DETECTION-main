@@ -8,7 +8,7 @@ data_path: MP_Data            # recorded videos, one folder per sign
 model_path: sign1.keras       # trained model used by live and evaluate
 
 # Signs to recognize (order matters: it defines the model's output classes)
-signs: ["please", "yes", "thanks"]   # quote names: unquoted yes/no/on/off become booleans in YAML
+signs: ["please", "yes"]   # quote names: unquoted yes/no/on/off become booleans in YAML
 
 # Data collection
 no_sequences: 30          # videos per sign

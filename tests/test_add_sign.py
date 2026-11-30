@@ -68,3 +68,28 @@ def test_matrix_matches_only_current_signs():
     assert data.matrix_matches([[1, 0], [0, 1]], ["please", "yes"])
     assert not data.matrix_matches([[1, 0], [0, 1]], ["please", "yes", "thanks"])
     assert not data.matrix_matches([[1, 0, 0], [0, 1, 0]], ["please", "yes"])
+
+
+def test_min_sequences_per_sign_matches_split_rules():
+    # 3 signs need 9 videos each: 27 total -> test 5, validation 3 (both >= 3).
+    assert data.min_sequences_per_sign(3) == 9
+    assert data.min_sequences_per_sign(2) == 7
+    # One video fewer per sign (8 each, 24 total) leaves only 2 validation videos for 3 signs.
+    assert data.training_status({"a": 8, "b": 8, "c": 8}, ["a", "b", "c"])["ready"] is False
+
+
+def test_training_status_lists_short_signs():
+    status = data.training_status({"please": 11, "yes": 5, "thanks": 5}, ["please", "yes", "thanks"])
+    assert status["needed"] == 9
+    assert status["ready"] is False
+    assert status["short"] == ["yes", "thanks"]
+    ready = data.training_status({"please": 9, "yes": 9, "thanks": 9}, ["please", "yes", "thanks"])
+    assert ready["ready"] is True
+
+
+def test_restart_needed_when_config_differs(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(CONFIG_TEXT, encoding="utf-8")
+    monkeypatch.setattr(data, "CONFIG_FILE", str(config))
+    assert data.restart_needed(["please", "yes"]) is False
+    assert data.restart_needed(["please", "yes", "thanks"]) is True

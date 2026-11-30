@@ -37,6 +37,7 @@ from signlang.model_meta import current_settings, write_meta
 from signlang.model_utils import build_model, compile_model
 from signlang.run_utils import new_run_dir, setup_logging
 from signlang.storage import record_model_run
+from signlang.webapp.data import training_status
 
 log = logging.getLogger("train")
 
@@ -45,6 +46,16 @@ def main():
     # Check the data before creating a run folder, so a failed check leaves nothing behind.
     label_map = create_label_map(signs)
     sequences, labels = load_sequences(signs, no_sequences, sequence_length, label_map)
+
+    # Stop before a run folder is created if the splits can't work (see signlang/webapp/data.py).
+    counts = {str(s): int(c) for s, c in zip(signs, np.bincount(labels, minlength=len(signs)), strict=True)}
+    status = training_status(counts, [str(s) for s in signs])
+    if not status["ready"]:
+        short = ", ".join(f"{s} ({status['have'][s]})" for s in status["short"])
+        raise SystemExit(
+            f"Not enough videos to train. Each sign needs at least {status['needed']}. Short: {short}. "
+            "Record more on the Collect page."
+        )
 
     run_dir = new_run_dir()
     setup_logging("train", log_file=os.path.join(run_dir, "train.log"))
