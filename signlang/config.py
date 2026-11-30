@@ -85,6 +85,7 @@ signs = np.array(_sign_names)
 no_sequences = _setting("no_sequences", int)
 sequence_length = _setting("sequence_length", int)
 COUNTDOWN_SECONDS = _setting("countdown_seconds", float)
+MIN_HAND_RATE = _setting("min_hand_rate", float)
 # Precision for stored sequences: float16 halves the storage; training uses float32 either way.
 STORAGE_DTYPE = _setting("storage_dtype", str)
 

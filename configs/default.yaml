@@ -14,6 +14,7 @@ signs: ["please", "yes"]   # quote names: unquoted yes/no/on/off become booleans
 no_sequences: 30          # videos per sign
 sequence_length: 30       # frames per video
 countdown_seconds: 3      # pause before each recorded video
+min_hand_rate: 0.5       # warn when a video has hands in less than this share of its frames
 storage_dtype: float16    # precision of stored sequences (float16 halves the size)
 
 # Features

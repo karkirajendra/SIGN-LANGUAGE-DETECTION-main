@@ -5,6 +5,7 @@ Start it with:  signlang app      (or:  streamlit run signlang/webapp/app.py)
 The webcam used by Collect, Cross-validation and Live is the one on the machine running the app.
 """
 
+import hmac
 import math
 import os
 import subprocess
@@ -28,6 +29,7 @@ from signlang.config import (  # noqa: E402  # noqa: E402
     CV_FOLDS,
     DATA_PATH,
     EPOCHS,
+    MIN_HAND_RATE,  # noqa: E402
     MIRROR_CAMERA,
     MODEL_NAME,
     NORMALIZE_LANDMARKS,
@@ -41,6 +43,7 @@ from signlang.config import (  # noqa: E402  # noqa: E402
     threshold,
 )
 from signlang.model_meta import require_model  # noqa: E402
+from signlang.quality import describe, sequence_quality  # noqa: E402
 from signlang.webapp.data import (  # noqa: E402
     active_model_info,
     confusion_rows,
@@ -285,7 +288,10 @@ def page_collect():
                     )
                     done += 1
                     progress.progress(min(done / total_frames, 1.0), text=f"{done} of {total_frames} frames")
-                storage.save_sequence(sign, existing + i, np.stack(frames))
+                data = np.stack(frames)
+                storage.save_sequence(sign, existing + i, data)
+                quality = sequence_quality(data)
+                status.info(f"Video {i + 1} saved. {describe(quality, MIN_HAND_RATE)}")
         total_now = storage.count_sequences().get(sign, 0)
         where = "database" if storage.using_database() else f"MP_Data/{sign}/"
         status.success(
@@ -548,9 +554,32 @@ def render_sidebar():
     return choice.split("  ", 1)[1]
 
 
+def require_login():
+    """Optional password gate. Set SIGNLANG_APP_PASSWORD to enable it; without it the app is open.
+
+    This protects the app from other people on the same network. It is not a substitute for
+    proper accounts if the app is ever published to the internet.
+    """
+    expected = os.getenv("SIGNLANG_APP_PASSWORD", "")
+    if not expected or st.session_state.get("signed_in"):
+        return True
+    st.markdown("### 🤟 Sign in")
+    with st.form("login"):
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign in", type="primary")
+    if submitted:
+        if hmac.compare_digest(password, expected):
+            st.session_state["signed_in"] = True
+            st.rerun()
+        st.error("Wrong password.")
+    return False
+
+
 def main():
     st.set_page_config(page_title="Sign Language Detection", page_icon="🤟", layout="wide")
     apply_theme()
+    if not require_login():
+        return
     page = render_sidebar()
     PAGES[page][0]()
 

@@ -11,8 +11,9 @@ from functools import partial
 import cv2
 import numpy as np
 
-from signlang.config import COUNTDOWN_SECONDS, no_sequences, sequence_length, signs
+from signlang.config import COUNTDOWN_SECONDS, MIN_HAND_RATE, no_sequences, sequence_length, signs
 from signlang.mediapipe_utils import create_tracker, draw_styled_landmarks, extractk, mediapipe_detection, mirror_frame
+from signlang.quality import describe, sequence_quality
 from signlang.run_utils import setup_logging
 from signlang.storage import clear_label, save_sequence, using_database
 from signlang.visualization import draw_hint_bar, draw_panel, draw_progress, draw_status, draw_text
@@ -120,6 +121,8 @@ def _collect(cap):
                 if len(frames) == sequence_length:
                     data = np.stack(frames)
                     _db_call(f"Saving '{action}' video {seq + 1}", partial(save_sequence, str(action), seq, data))
+                    q = sequence_quality(data)
+                    log.info("  '%s' video %d: %s", action, seq + 1, describe(q, MIN_HAND_RATE))
                     saved += 1
                 if stop:
                     break
